@@ -4,10 +4,12 @@ plugins {
     id 'xyz.jpenilla.run-paper' version '3.1.0'
 }
 group = 'io.github.yevgmaksimovvv'
-version = '0.1.0-alpha.1'
+version = '0.1.0'
 repositories { mavenCentral(); maven { url = 'https://repo.papermc.io/repository/maven-public/' } }
 dependencies { paperweight.paperDevBundle('26.3.build.272-stable') }
 java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 sourceSets.main.java.srcDir '../common/src/main/java'
 
 tasks.runServer { minecraftVersion('26.3') }
+
+tasks.named('jar') { from('../LICENSE') }

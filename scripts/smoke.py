@@ -23,8 +23,25 @@ pack = server / "world" / "datapacks" / "lootproxy-smoke"
 (pack / "data/minecraft/loot_table/entities").mkdir(parents=True, exist_ok=True)
 (pack / "pack.mcmeta").write_text(json.dumps({"pack":{"description":"LootProxy CI fixture","min_format":[121,0],"max_format":[121,0]}}))
 (pack / "data/minecraft/loot_table/entities/zombie.json").write_text(json.dumps({
-    "type":"minecraft:entity","pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:nether_star"}]}]
+    "type":"minecraft:entity","pools":[
+        {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:nether_star"}]},
+        {"rolls":1,"entries":[{"type":"minecraft:loot_table","value":"lootproxy_test:gameplay/zombie_bonus"}]}
+    ]
 }))
+bonus = pack / "data/lootproxy_test/loot_table/gameplay"
+bonus.mkdir(parents=True, exist_ok=True)
+(bonus / "zombie_bonus.json").write_text(json.dumps({
+    "pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]}]
+}))
+# Test alongside the recipe proxy used on Paper servers.
+plugins = server / "plugins"
+plugins.mkdir(exist_ok=True)
+req = urllib.request.Request("https://github.com/VanillaChan6571/JReiServerProxy/releases/download/26.3.1/jreiproxyserver-26.3.1.jar",
+    headers={"User-Agent":"LootProxyServer-CI/0.1"})
+with urllib.request.urlopen(req,timeout=60) as response:
+    proxy = response.read()
+assert hashlib.sha256(proxy).hexdigest()=="09dfae4087d621c43fbd0e650731b7119f38e202dadd9857a1affd29f15b4361"
+(plugins/"jreiproxyserver-26.3.1.jar").write_bytes(proxy)
 mods = client / "mods"
 mods.mkdir(exist_ok=True)
 for name, url, expected in [
@@ -62,7 +79,7 @@ def wait(proc,log,patterns,seconds):
     raise RuntimeError(f"{log.name}: missing {patterns}\n{output[-6000:]}")
 try:
     s,sl=launch("paper-smoke",["gradle","-p","server","runServer","--no-daemon","--console=plain"])
-    wait(s,sl,[r"Cached [1-9][0-9]* live loot tables",r"Done \("],300)
+    wait(s,sl,[r"Cached [1-9][0-9]* live loot tables",r"Enabling JReiProxyServer",r"Done \("],300)
     env=os.environ.copy()
     # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
     # Mesa lavapipe also provides a software Vulkan fallback.
@@ -77,7 +94,7 @@ try:
     wait(c,cl,[r"SMOKE: initialized explicit client driver"],240)
     wait(c,cl,[r"SMOKE: explicitly connecting to"],120)
     wait(c,cl,[r"SMOKE: joined isolated Paper"],90)
-    wait(c,cl,[r"Received [1-9][0-9]* server entity loot tables",r"Registered [1-9][0-9]* server drop pages in JEI",r"SMOKE PASS: JEI contains datapack-only zombie nether star and no vanilla rotten flesh"],90)
+    wait(c,cl,[r"Received [1-9][0-9]* server entity loot tables",r"Registered [1-9][0-9]* server drop pages in JEI",r"SMOKE PASS: JEI output and usage searches include custom zombie drops and exclude vanilla rotten flesh"],90)
     print("PASS: live Paper datapack override reached the Fabric client and actual JEI recipe lookup",flush=True)
 except BaseException:
     for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):

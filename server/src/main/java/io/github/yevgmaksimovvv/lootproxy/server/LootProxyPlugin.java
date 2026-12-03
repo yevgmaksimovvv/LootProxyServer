@@ -44,9 +44,8 @@ public final class LootProxyPlugin extends JavaPlugin implements Listener {
             var json = new JsonObject();
             for (var entry : registry.entrySet()) {
                 String id = entry.getKey().identifier().toString();
-                LootTable.DIRECT_CODEC.encodeStart(ops, entry.getValue()).resultOrPartial(
-                    error -> getLogger().warning("Cannot fully encode " + id + ": " + error)
-                ).ifPresent(value -> json.add(id,value));
+                LootTable.DIRECT_CODEC.encodeStart(ops, entry.getValue()).ifError(error -> getLogger().warning("Cannot encode " + id + ": " + error.message()))
+                    .result().ifPresent(value -> json.add(id,value));
             }
             snapshot = Wire.encode(json.toString());
             getLogger().info("Cached " + json.size() + " live loot tables in " + snapshot.size() + " frames");

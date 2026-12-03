@@ -2,6 +2,7 @@ package io.github.yevgmaksimovvv.lootproxy.client;
 
 import io.github.yevgmaksimovvv.lootproxy.common.LootIndex;
 import mezz.jei.api.*;
+import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
 import mezz.jei.api.gui.drawable.IDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
@@ -58,7 +59,21 @@ public final class LootJei implements IModPlugin {
     }
     // Query JEI's real visible recipe index (also used by the isolated smoke driver).
     static boolean hasVisibleDrop(String table,String item) {
-        return runtime!=null && runtime.getRecipeManager().createRecipeLookup(TYPE).get()
+        if (runtime == null) return false;
+        ItemStack output = stack(item);
+        if (output.isEmpty()) return false;
+        var focus = runtime.getJeiHelpers().getFocusFactory()
+            .createFocus(RecipeIngredientRole.OUTPUT, VanillaTypes.ITEM_STACK, output);
+        return runtime.getRecipeManager().createRecipeLookup(TYPE).limitFocus(List.of(focus)).get()
+            .anyMatch(r -> r.table().equals(table) && r.item().equals(item));
+    }
+    static boolean hasMobUsage(String table,String item) {
+        if (runtime == null) return false;
+        ItemStack egg = stack("minecraft:" + mob(table) + "_spawn_egg");
+        if (egg.isEmpty()) return false;
+        var focus = runtime.getJeiHelpers().getFocusFactory()
+            .createFocus(RecipeIngredientRole.INPUT, VanillaTypes.ITEM_STACK, egg);
+        return runtime.getRecipeManager().createRecipeLookup(TYPE).limitFocus(List.of(focus)).get()
             .anyMatch(r -> r.table().equals(table) && r.item().equals(item));
     }
     private static ItemStack stack(String id) {

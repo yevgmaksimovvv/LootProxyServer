@@ -56,3 +56,35 @@ jobs:
             client/run/logs/latest.log
             client/run/crash-reports/
           if-no-files-found: warn
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lootproxy-server
+          path: dist/server
+      - uses: actions/download-artifact@v4
+        with:
+          name: lootproxy-client
+          path: dist/client
+      - name: Publish tested JARs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import json; print(json.load(open("client/src/main/resources/fabric.mod.json"))["version"])')"
+          tag="v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists"
+            exit 0
+          fi
+          mkdir -p release
+          cp "dist/server/LootProxyServer-$version.jar" release/
+          cp "dist/client/LootProxyClient-$version.jar" release/
+          (cd release && sha256sum *.jar > SHA256SUMS)
+          gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LootProxyServer $version" --notes "Paper and Fabric 26.3 builds. Both components are required. See README for installation and limitations."

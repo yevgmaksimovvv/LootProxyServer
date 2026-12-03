@@ -36,11 +36,13 @@ public final class SmokeConnect implements ClientModInitializer {
                 ConnectScreen.startConnecting(screen,client,ServerAddress.parseString(address),
                     new ServerData("LootProxy CI",address,ServerData.Type.OTHER),false,null);
             }
-            if(joined && !passed && LootJei.hasVisibleDrop("minecraft:entities/zombie","minecraft:nether_star")) {
+            if(joined && !passed && LootJei.hasVisibleDrop("minecraft:entities/zombie","minecraft:nether_star")
+                && LootJei.hasVisibleDrop("minecraft:entities/zombie","minecraft:diamond")
+                && LootJei.hasMobUsage("minecraft:entities/zombie","minecraft:nether_star")) {
                 if(LootJei.hasVisibleDrop("minecraft:entities/zombie","minecraft:rotten_flesh"))
                     throw new IllegalStateException("SMOKE: stale vanilla zombie drop is visible");
                 passed=true;
-                LOG.info("SMOKE PASS: JEI contains datapack-only zombie nether star and no vanilla rotten flesh");
+                LOG.info("SMOKE PASS: JEI output and usage searches include custom zombie drops and exclude vanilla rotten flesh");
             }
         });
     }

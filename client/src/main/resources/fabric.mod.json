@@ -8,6 +8,9 @@
   "entrypoints": {
     "client": [
       "io.github.yevgmaksimovvv.lootproxy.client.LootClient"
+    ],
+    "jei_mod_plugin": [
+      "io.github.yevgmaksimovvv.lootproxy.client.LootJei"
     ]
   },
   "depends": {

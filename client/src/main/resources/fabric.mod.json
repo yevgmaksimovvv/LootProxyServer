@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "lootproxy",
+  "version": "0.1.0-alpha.1",
+  "name": "LootProxy Client",
+  "description": "Displays Paper server mob loot in JEI",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "io.github.yevgmaksimovvv.lootproxy.client.LootClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabric-api": "*",
+    "jei": ">=31.12.0.65"
+  }
+}

@@ -31,6 +31,7 @@ public final class LootClient implements ClientModInitializer {
             ctx.client().execute(() -> { if(source!=null && source==connection) accept(packet.bytes()); });
         });
         ClientPlayConnectionEvents.JOIN.register((handler,sender,client) -> {
+            LOG.info("Joined server; waiting for loot protocol channel");
             connection=handler; connected=true; requested=false; complete=false; ticks=0; attempts=0; lastActivity=0; receiver.reset(); LootJei.replace(List.of());
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler,client) -> {
@@ -42,7 +43,11 @@ public final class LootClient implements ClientModInitializer {
             if(requested && ticks-lastActivity>=1200) { requested=false; receiver.reset(); }
             if(requested || attempts>=3 || ticks%20!=0) return;
             if (ClientPlayNetworking.canSend(Request.TYPE)) {
-                ClientPlayNetworking.send(new Request()); requested=true; attempts++; lastActivity=ticks;
+                requested=true; attempts++; lastActivity=ticks;
+                LOG.info("Requesting server loot snapshot (attempt {})",attempts);
+                ClientPlayNetworking.send(new Request());
+            } else if(ticks%200==0) {
+                LOG.debug("Server loot request channel not advertised");
             }
         });
     }

@@ -18,8 +18,19 @@ dependencies {
 java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 sourceSets.main.java.srcDir '../common/src/main/java'
 
-if (providers.gradleProperty('smoke').isPresent()) {
-    tasks.named('runClient', JavaExec) {
-        args '--quickPlayMultiplayer', '127.0.0.1:25577'
+// Include the test driver ONLY in the CI development client, never in the release build.
+def smoke = providers.gradleProperty('smoke').isPresent()
+if (smoke) {
+    sourceSets.main.java.srcDir 'src/smoke/java'
+}
+tasks.named('processResources') {
+    inputs.property('smoke', smoke)
+    if (smoke) {
+        filesMatching('fabric.mod.json') {
+            filter { line ->
+                line.replace('"io.github.yevgmaksimovvv.lootproxy.client.LootClient"',
+                    '"io.github.yevgmaksimovvv.lootproxy.client.LootClient", "io.github.yevgmaksimovvv.lootproxy.client.SmokeConnect"')
+            }
+        }
     }
 }

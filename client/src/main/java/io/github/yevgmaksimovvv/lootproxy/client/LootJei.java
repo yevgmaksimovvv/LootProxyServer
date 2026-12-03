@@ -56,6 +56,11 @@ public final class LootJei implements IModPlugin {
         var all=new ArrayList<>(fresh);all.addAll(restore);visible=List.copyOf(all);
         if (!visible.isEmpty()) LOG.info("Registered {} server drop pages in JEI",visible.size());
     }
+    // Query JEI's real visible recipe index (also used by the isolated smoke driver).
+    static boolean hasVisibleDrop(String table,String item) {
+        return runtime!=null && runtime.getRecipeManager().createRecipeLookup(TYPE).get()
+            .anyMatch(r -> r.table().equals(table) && r.item().equals(item));
+    }
     private static ItemStack stack(String id) {
         try {
             var key=Identifier.parse(id);

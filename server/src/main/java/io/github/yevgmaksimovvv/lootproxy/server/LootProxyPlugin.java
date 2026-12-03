@@ -64,6 +64,7 @@ public final class LootProxyPlugin extends JavaPlugin implements Listener {
         if (transfers.containsKey(id) || (last != null && now - last < 10_000_000_000L)) return;
         lastRequest.put(id,now);
         transfers.put(id,snapshot.iterator());
+        getLogger().fine("Accepted loot snapshot request; sending " + snapshot.size() + " frames");
     }
     private void sendTick() {
         // Global budget and round-robin: no burst proportional to simultaneous clients.

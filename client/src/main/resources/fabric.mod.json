@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "lootproxy",
+  "version": "0.1.0",
+  "name": "LootProxyClient",
+  "description": "Displays Paper server mob loot in JEI",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "io.github.yevgmaksimovvv.lootproxy.client.LootClient"
+    ],
+    "jei_mod_plugin": [
+      "io.github.yevgmaksimovvv.lootproxy.client.LootJei"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabric-api": "*",
+    "jei": ">=31.12.0.65"
+  },
+  "authors": [
+    "YevgMaksimov"
+  ],
+  "license": "MIT",
+  "contact": {
+    "homepage": "https://github.com/yevgmaksimovvv/LootProxyServer",
+    "sources": "https://github.com/yevgmaksimovvv/LootProxyServer",
+    "issues": "https://github.com/yevgmaksimovvv/LootProxyServer/issues"
+  }
+}

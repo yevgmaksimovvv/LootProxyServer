@@ -22,7 +22,7 @@ gradle -p server build
 gradle -p client build
 gradle -p common test
 ```
-See GitHub Actions for build/test status. A successful CI build is not an end-to-end Paper/Fabric test.
+See GitHub Actions for build/test status. The separate smoke job boots an isolated Paper server and a Fabric client under Xvfb with JEI and MezzConfig, then checks real loot synchronization and JEI runtime registration. A successful build alone is not an end-to-end test.
 
 ## References
 - https://github.com/VanillaChan6571/JReiServerProxy (Paper NMS and custom payload approach)

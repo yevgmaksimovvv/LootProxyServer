@@ -45,7 +45,7 @@ public final class LootProxyPlugin extends JavaPlugin implements Listener {
             for (var entry : registry.entrySet()) {
                 String id = entry.getKey().identifier().toString();
                 LootTable.DIRECT_CODEC.encodeStart(ops, entry.getValue()).resultOrPartial(
-                    error -> getLogger().warning("Cannot encode " + id + ": " + error)
+                    error -> getLogger().warning("Cannot fully encode " + id + ": " + error)
                 ).ifPresent(value -> json.add(id,value));
             }
             snapshot = Wire.encode(json.toString());

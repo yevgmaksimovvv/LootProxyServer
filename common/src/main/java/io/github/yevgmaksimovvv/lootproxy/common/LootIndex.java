@@ -6,6 +6,7 @@ import java.util.function.Function;
 
 public final class LootIndex {
     private static final int MAX_DEPTH = 32, MAX_STEPS = 100_000, MAX_OUTPUTS = 4096;
+    private static final int MAX_PAGES=2048, MAX_TOTAL_OUTPUTS=32768, MAX_TOTAL_STEPS=500_000;
     public record Drop(String item, List<String> conditions) {
         public Drop { conditions = List.copyOf(conditions); }
     }
@@ -17,6 +18,7 @@ public final class LootIndex {
     public static List<Page> parse(String json, Function<String,List<String>> tags) {
         JsonObject tables = JsonParser.parseString(json).getAsJsonObject();
         var result = new ArrayList<Page>();
+        int outputs=0,steps=0;
         for (var entry : tables.entrySet()) {
             String id = entry.getKey();
             int colon = id.indexOf(':');
@@ -24,6 +26,9 @@ public final class LootIndex {
             if (!(path.startsWith("entities/") || path.startsWith("entity/"))) continue;
             var scan = new Scan(tables, tags);
             scan.table(id, List.of(), new HashSet<>(), 0);
+            outputs+=scan.drops.size();steps+=scan.steps;
+            if(outputs>MAX_TOTAL_OUTPUTS || steps>MAX_TOTAL_STEPS || result.size()>=MAX_PAGES)
+                throw new IllegalArgumentException("Loot index exceeds client limits");
             if (!scan.drops.isEmpty()) result.add(new Page(id, new ArrayList<>(scan.drops)));
         }
         return List.copyOf(result);
@@ -36,9 +41,11 @@ public final class LootIndex {
     private static List<String> notes(JsonObject o, List<String> inherited) {
         var list = new ArrayList<>(inherited);
         for (String key : List.of("condition","conditions","modifier","functions","weight","quality","rolls")) {
-            if (o.has(key)) {
-                String s = o.get(key).toString();
-                list.add(key + ": " + (s.length() > 350 ? s.substring(0,350) + "…" : s));
+            if (o.has(key) && list.size()<16) {
+                JsonElement value=o.get(key);
+                if(key.equals("rolls") && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber() && value.getAsDouble()==1.0) continue;
+                String s = value.toString();
+                list.add(key + ": " + (s.length() > 240 ? s.substring(0,240) + "…" : s));
             }
         }
         return List.copyOf(list);
@@ -49,7 +56,11 @@ public final class LootIndex {
         final Set<Drop> drops = new LinkedHashSet<>();
         int steps;
         Scan(JsonObject tables, Function<String,List<String>> tags) { this.tables = tables; this.tags = tags; }
-        boolean stop(int depth) { return depth > MAX_DEPTH || ++steps > MAX_STEPS || drops.size() >= MAX_OUTPUTS; }
+        boolean stop(int depth) {
+            if(depth>MAX_DEPTH || ++steps>MAX_STEPS || drops.size()>=MAX_OUTPUTS)
+                throw new IllegalArgumentException("Loot table exceeds expansion limits");
+            return false;
+        }
         void table(String id, List<String> parent, Set<String> stack, int depth) {
             if (stop(depth) || !stack.add(id)) return;
             try { visitTable(tables.get(id), parent, stack, depth + 1); }

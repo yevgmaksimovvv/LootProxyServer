@@ -17,3 +17,9 @@ dependencies {
 }
 java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 sourceSets.main.java.srcDir '../common/src/main/java'
+
+if (providers.gradleProperty('smoke').isPresent()) {
+    tasks.named('runClient', JavaExec) {
+        args '--quickPlayMultiplayer', '127.0.0.1:25577'
+    }
+}

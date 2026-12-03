@@ -21,6 +21,7 @@ import java.util.*;
 @JeiPlugin
 public final class LootJei implements IModPlugin {
     private static final IRecipeType<DropRecipe> TYPE = IRecipeType.create("lootproxy","mob_drops",DropRecipe.class);
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("lootproxy");
     private static IJeiRuntime runtime;
     private static List<DropRecipe> pending=List.of(), visible=List.of();
     private static final Map<DropRecipe,DropRecipe> known = new HashMap<>();
@@ -53,6 +54,7 @@ public final class LootJei implements IModPlugin {
         if(!fresh.isEmpty()) manager.addRecipes(TYPE,fresh);
         if(!restore.isEmpty()) manager.unhideRecipes(TYPE,restore);
         var all=new ArrayList<>(fresh);all.addAll(restore);visible=List.copyOf(all);
+        if (!visible.isEmpty()) LOG.info("Registered {} server drop pages in JEI",visible.size());
     }
     private static ItemStack stack(String id) {
         try {
@@ -76,11 +78,23 @@ public final class LootJei implements IModPlugin {
                 ItemStack egg=stack("minecraft:"+mob(r.table())+"_spawn_egg");
                 if(!egg.isEmpty()) b.addSlot(RecipeIngredientRole.INPUT,5,21).add(egg);
             }
-            b.addSlot(RecipeIngredientRole.OUTPUT,133,21).add(stack(r.item()));
+            b.addSlot(RecipeIngredientRole.OUTPUT,133,21).add(stack(r.item()))
+                .addRichTooltipCallback((slot,tooltip) -> {
+                    tooltip.add(Component.literal("Server loot: " + r.table()));
+                    tooltip.add(Component.literal("Possible base item; not an exact drop probability."));
+                    int shown=0;
+                    for(String note:r.conditions()) {
+                        if(shown++>=8) { tooltip.add(Component.literal("More rules omitted"));break; }
+                        for(int start=0;start<Math.min(note.length(),240);start+=80)
+                            tooltip.add(Component.literal(note.substring(start,Math.min(start+80,note.length()))));
+                    }
+                });
         }
         @Override public void draw(DropRecipe r,IRecipeSlotsView slots,GuiGraphicsExtractor g,double mouseX,double mouseY){
             var font=Minecraft.getInstance().font;
-            g.text(font,Component.literal(mob(r.table())),5,4,0xFF202020,false);
+            Component name=r.table().startsWith("minecraft:entities/")
+                ? Component.translatable("entity.minecraft."+mob(r.table())) : Component.literal(mob(r.table()));
+            g.text(font,name,5,4,0xFF202020,false);
             g.text(font,Component.literal("Possible drop"),31,24,0xFF202020,false);
             g.text(font,Component.literal(r.conditions().isEmpty()?"See server loot table":"Rules / conditions apply"),5,45,0xFF505050,false);
             g.text(font,Component.literal("Chance not calculated"),5,57,0xFF505050,false);

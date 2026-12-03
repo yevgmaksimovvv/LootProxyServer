@@ -1,0 +1,62 @@
+"""Run an isolated Paper and Fabric/JEI client; assert registry and JEI sync log markers."""
+import os
+import pathlib
+import re
+import signal
+import subprocess
+import time
+import urllib.request
+import hashlib
+
+root = pathlib.Path(__file__).resolve().parent.parent
+server = root / "server" / "run"
+client = root / "client" / "run"
+server.mkdir(parents=True, exist_ok=True)
+client.mkdir(parents=True, exist_ok=True)
+(server / "eula.txt").write_text("eula=true\n")
+(server / "server.properties").write_text("online-mode=false\nserver-ip=127.0.0.1\nserver-port=25577\nview-distance=3\nsimulation-distance=3\nspawn-protection=0\nlevel-type=minecraft:flat\n")
+mods = client / "mods"
+mods.mkdir(exist_ok=True)
+for name, url, expected in [
+    ("jei-26.3-fabric-31.24.0.132.jar", "https://cdn.modrinth.com/data/u6dRKJwZ/versions/s5IfQyC6/jei-26.3-fabric-31.24.0.132.jar", "5b23d4d79c29dff1f70bde3d3c71f1adcd9899c7cc5403446ad4af727f17372f3522eb4ee24c475d988a620bd393b8daba32a4d744bcc5522b13be705207f856"),
+    ("mezz_config-26.3-fabric-0.7.1.jar", "https://cdn.modrinth.com/data/7tEfOcA7/versions/26GXFp06/mezz_config-26.3-fabric-0.7.1.jar", "3edb3239ece519c6de657d14faa17838afbe37f85cfe1d9b505f5519257794d929d18e54071e993efff26ac68ed98a6b05037db73f2c0d3da8f018733c3ebb6d"),
+]:
+    req=urllib.request.Request(url,headers={"User-Agent":"LootProxyServer-CI/0.1"})
+    with urllib.request.urlopen(req,timeout=60) as response:
+        data=response.read()
+    assert hashlib.sha512(data).hexdigest()==expected
+    (mods/name).write_bytes(data)
+
+procs=[]
+def launch(name,cmd):
+    log=root/(name+".log")
+    with log.open("wb") as out:
+        proc=subprocess.Popen(cmd,cwd=root,stdin=subprocess.PIPE,stdout=out,stderr=subprocess.STDOUT,start_new_session=True)
+    procs.append(proc)
+    return proc,log
+def wait(proc,log,patterns,seconds):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        output=log.read_text(errors="replace")
+        if all(re.search(p,output) for p in patterns):
+            return
+        if proc.poll() is not None:
+            raise RuntimeError(f"{log.name}: process exited {proc.returncode}\n{output[-6000:]}")
+        time.sleep(2)
+    raise RuntimeError(f"{log.name}: missing {patterns}\n{output[-6000:]}")
+try:
+    s,sl=launch("paper-smoke",["gradle","-p","server","runServer","--no-daemon","--console=plain"])
+    wait(s,sl,[r"Cached [1-9][0-9]* live loot tables",r"Done \("],300)
+    c,cl=launch("fabric-smoke",["xvfb-run","-a","gradle","-p","client","runClient","-Psmoke","--no-daemon","--console=plain"])
+    wait(c,cl,[r"Received [1-9][0-9]* server entity loot tables",r"Registered [1-9][0-9]* server drop pages in JEI"],420)
+    print("PASS: live Paper loot registry reached the Fabric client and JEI runtime")
+finally:
+    for p in reversed(procs):
+        if p.poll() is None:
+            try: os.killpg(p.pid,signal.SIGTERM)
+            except ProcessLookupError: pass
+    for p in procs:
+        try: p.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            try: os.killpg(p.pid,signal.SIGKILL)
+            except ProcessLookupError: pass

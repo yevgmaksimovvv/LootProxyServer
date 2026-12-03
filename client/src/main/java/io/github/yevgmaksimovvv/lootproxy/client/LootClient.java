@@ -20,32 +20,41 @@ public final class LootClient implements ClientModInitializer {
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger("lootproxy");
     private final Wire.Receiver receiver = new Wire.Receiver();
     private boolean connected, requested;
-    private int ticks;
+    private int ticks, attempts, lastActivity;
+    private Object connection;
+    private boolean complete;
     @Override public void onInitializeClient() {
         PayloadTypeRegistry.serverboundPlay().register(Request.TYPE,Request.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Chunk.TYPE,Chunk.CODEC);
-        ClientPlayNetworking.registerGlobalReceiver(Chunk.TYPE,(packet,ctx) ->
-            ctx.client().execute(() -> accept(packet.bytes())));
+        ClientPlayNetworking.registerGlobalReceiver(Chunk.TYPE,(packet,ctx) -> {
+            Object source=ctx.client().getConnection();
+            ctx.client().execute(() -> { if(source!=null && source==connection) accept(packet.bytes()); });
+        });
         ClientPlayConnectionEvents.JOIN.register((handler,sender,client) -> {
-            connected=true; requested=false; ticks=0; receiver.reset(); LootJei.replace(List.of());
+            connection=handler; connected=true; requested=false; complete=false; ticks=0; attempts=0; lastActivity=0; receiver.reset(); LootJei.replace(List.of());
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler,client) -> {
-            connected=false; requested=false; receiver.reset(); LootJei.replace(List.of());
+            connection=null; connected=false; requested=false; complete=false; receiver.reset(); LootJei.replace(List.of());
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (!connected || requested || ++ticks % 20 != 0) return;
+            if (!connected || complete) return;
+            ticks++;
+            if(requested && ticks-lastActivity>=1200) { requested=false; receiver.reset(); }
+            if(requested || attempts>=3 || ticks%20!=0) return;
             if (ClientPlayNetworking.canSend(Request.TYPE)) {
-                ClientPlayNetworking.send(new Request()); requested=true;
+                ClientPlayNetworking.send(new Request()); requested=true; attempts++; lastActivity=ticks;
             }
         });
     }
     private void accept(byte[] bytes) {
-        if (!connected || !requested) return;
+        if (!connected || !requested || complete) return;
+        lastActivity=ticks;
         try {
             var result=receiver.accept(bytes);
             if (result.isPresent()) {
                 var pages = LootIndex.parse(Wire.decode(result.get()),LootClient::tagItems);
                 LootJei.replace(pages);
+                complete=true;
                 LOG.info("Received {} server entity loot tables",pages.size());
             }
         } catch (Exception e) {

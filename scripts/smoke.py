@@ -28,10 +28,10 @@ for name, url, expected in [
     (mods/name).write_bytes(data)
 
 procs=[]
-def launch(name,cmd):
+def launch(name,cmd,env=None):
     log=root/(name+".log")
     with log.open("wb") as out:
-        proc=subprocess.Popen(cmd,cwd=root,stdin=subprocess.PIPE,stdout=out,stderr=subprocess.STDOUT,start_new_session=True)
+        proc=subprocess.Popen(cmd,cwd=root,stdin=subprocess.PIPE,stdout=out,stderr=subprocess.STDOUT,start_new_session=True,env=env)
     procs.append(proc)
     return proc,log
 def wait(proc,log,patterns,seconds):
@@ -40,6 +40,8 @@ def wait(proc,log,patterns,seconds):
         output=log.read_text(errors="replace")
         if all(re.search(p,output) for p in patterns):
             return
+        if "Failed to create backend OpenGL" in output and "Failed to create backend Vulkan" in output:
+            raise RuntimeError(f"{log.name}: neither graphics backend initialized\n{output[-6000:]}")
         if proc.poll() is not None:
             raise RuntimeError(f"{log.name}: process exited {proc.returncode}\n{output[-6000:]}")
         time.sleep(2)
@@ -47,7 +49,17 @@ def wait(proc,log,patterns,seconds):
 try:
     s,sl=launch("paper-smoke",["gradle","-p","server","runServer","--no-daemon","--console=plain"])
     wait(s,sl,[r"Cached [1-9][0-9]* live loot tables",r"Done \("],300)
-    c,cl=launch("fabric-smoke",["xvfb-run","-a","gradle","-p","client","runClient","-Psmoke","--no-daemon","--console=plain"])
+    env=os.environ.copy()
+    # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
+    # Mesa lavapipe also provides a software Vulkan fallback.
+    env.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEO_FORCE_EGL="1",
+               LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
+    drivers=sorted(pathlib.Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
+    if drivers:
+        env["VK_DRIVER_FILES"]=str(drivers[0])
+    c,cl=launch("fabric-smoke",["xvfb-run","-a","-s",
+        "-screen 0 1280x720x24 +extension GLX +render -noreset",
+        "gradle","-p","client","runClient","-Psmoke","--no-daemon","--console=plain"],env=env)
     wait(c,cl,[r"Received [1-9][0-9]* server entity loot tables",r"Registered [1-9][0-9]* server drop pages in JEI"],420)
     print("PASS: live Paper loot registry reached the Fabric client and JEI runtime")
 finally:

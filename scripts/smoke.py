@@ -15,7 +15,7 @@ client = root / "client" / "run"
 server.mkdir(parents=True, exist_ok=True)
 client.mkdir(parents=True, exist_ok=True)
 (server / "eula.txt").write_text("eula=true\n")
-(server / "server.properties").write_text("online-mode=false\nserver-ip=127.0.0.1\nserver-port=25577\nview-distance=3\nsimulation-distance=3\nspawn-protection=0\nlevel-type=minecraft:flat\ninitial-enabled-packs=vanilla,file/lootproxy-smoke\n")
+(server / "server.properties").write_text("online-mode=false\nwhite-list=false\nenforce-whitelist=false\nserver-ip=127.0.0.1\nserver-port=25577\nview-distance=3\nsimulation-distance=3\nspawn-protection=0\nlevel-type=minecraft:flat\ninitial-enabled-packs=vanilla,file/lootproxy-smoke\n")
 # Prevent first-launch screens from intercepting the test connection.
 (client / "options.txt").write_text("onboardAccessibility:false\nskipMultiplayerWarning:true\nenableVsync:false\nmaxFps:30\nrenderDistance:3\nsimulationDistance:3\n")
 # Prove datapack overrides actually reach JEI, not just vanilla tables.

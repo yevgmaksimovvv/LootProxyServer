@@ -10,6 +10,7 @@ import hashlib
 import json
 import shutil
 import sys
+import zipfile
 
 native = '--native' in sys.argv
 
@@ -50,8 +51,20 @@ mods = client / "mods"
 mods.mkdir(exist_ok=True)
 if native:
     shutil.copy2(root / "native/build/libs/LootProxyNative-0.2.0-dev.jar", plugins)
-    for module, name in [("aci","AdvancedCoreInfo-fabric-26.3-1.7.0.jar"),("ali","AdvancedLootInfo-fabric-26.3-2.7.0.jar")]:
-        shutil.copy2(root / "upstream" / module / "fabric/build/libs" / name, mods)
+    for module in ("aci", "ali"):
+        candidates = []
+        for jar in (root / "upstream" / module / "fabric/build/libs").glob("*.jar"):
+            if any(mark in jar.stem for mark in ("-raw", "-sources", "-javadoc")):
+                continue
+            with zipfile.ZipFile(jar) as z:
+                if "fabric.mod.json" not in z.namelist():
+                    continue
+                metadata = json.loads(z.read("fabric.mod.json"))
+                if metadata["id"] == module and any(n.startswith("com/yanny/" + module + "/manager/") for n in z.namelist()):
+                    candidates.append(jar)
+        if len(candidates) != 1:
+            raise RuntimeError(f"Expected one complete {module} Fabric artifact: {candidates}")
+        shutil.copy2(candidates[0], mods)
 for name, url, expected in [
     ("jei-26.3-fabric-31.24.0.132.jar", "https://cdn.modrinth.com/data/u6dRKJwZ/versions/s5IfQyC6/jei-26.3-fabric-31.24.0.132.jar", "5b23d4d79c29dff1f70bde3d3c71f1adcd9899c7cc5403446ad4af727f17372f3522eb4ee24c475d988a620bd393b8daba32a4d744bcc5522b13be705207f856"),
     ("mezz_config-26.3-fabric-0.7.1.jar", "https://cdn.modrinth.com/data/7tEfOcA7/versions/26GXFp06/mezz_config-26.3-fabric-0.7.1.jar", "3edb3239ece519c6de657d14faa17838afbe37f85cfe1d9b505f5519257794d929d18e54071e993efff26ac68ed98a6b05037db73f2c0d3da8f018733c3ebb6d"),

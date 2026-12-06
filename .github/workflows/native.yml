@@ -26,6 +26,7 @@ jobs:
         with:
           gradle-version: '9.7.1'
       - run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --no-daemon --stacktrace
+      - run: find upstream/aci/common/build upstream/ali/common/build upstream/aci/fabric/build/libs upstream/ali/fabric/build/libs -maxdepth 2 -name '*.jar' -print
       - run: gradle -p native build :agent:shadowJar --no-daemon --stacktrace
       - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-vulkan-drivers vulkan-tools mesa-utils
       - run: python3 scripts/smoke.py --native

@@ -38,7 +38,7 @@ final class NativeSmoke {
         Class<?> leaf = Class.forName("com.yanny.ali.api.IItemNode");
         if (leaf.isInstance(node)) {
             var stacks = (List<?>) leaf.getMethod("getItems").invoke(node);
-            boolean matches = stacks.stream().anyMatch(x -> ((net.minecraft.world.item.ItemStack)x).is(item));
+            boolean matches = stacks.stream().anyMatch(x -> ((net.minecraft.world.item.ItemStack)x).getItem() == item);
             return matches && Math.abs(((Number)leaf.getMethod("getChance").invoke(node)).floatValue()-chance)<0.0001f;
         }
         if (Class.forName("com.yanny.ali.api.ListNode").isInstance(node)) {
@@ -50,7 +50,7 @@ final class NativeSmoke {
     private static boolean hasItem(Object node, net.minecraft.world.item.Item item) throws ReflectiveOperationException {
         Class<?> leaf = Class.forName("com.yanny.ali.api.IItemNode");
         if (leaf.isInstance(node)) {
-            return ((List<?>)leaf.getMethod("getItems").invoke(node)).stream().anyMatch(x -> ((net.minecraft.world.item.ItemStack)x).is(item));
+            return ((List<?>)leaf.getMethod("getItems").invoke(node)).stream().anyMatch(x -> ((net.minecraft.world.item.ItemStack)x).getItem() == item);
         }
         if (Class.forName("com.yanny.ali.api.ListNode").isInstance(node)) {
             for(Object child : (List<?>)node.getClass().getMethod("nodes").invoke(node))

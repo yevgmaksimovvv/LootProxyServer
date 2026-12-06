@@ -10,19 +10,20 @@ repositories {
 }
 java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 def upstream = file(findProperty('upstreamDir') ?: '../upstream')
-def commonJars = files(
-    new File(upstream, 'aci/common/build/libs/AdvancedCoreInfo-common-26.3-1.7.0.jar'),
-    new File(upstream, 'ali/common/build/libs/AdvancedLootInfo-common-26.3-2.7.0.jar')
-)
-commonJars.each { if (!it.isFile()) throw new GradleException("Missing upstream artifact: ${it}") }
+// Use the original common compilation output, not Loom's multiple jar variants.
+def commonOutputs = files(['aci', 'ali'].collectMany { module ->
+    [new File(upstream, module + '/common/build/classes/java/main'),
+     new File(upstream, module + '/common/build/resources/main')]
+})
+commonOutputs.each { if (!it.isDirectory()) throw new GradleException("Missing upstream output: ${it}") }
 dependencies {
     paperweight.paperDevBundle('26.3.build.272-stable')
-    compileOnly commonJars
+    compileOnly commonOutputs
     compileOnly 'org.jetbrains:annotations:26.0.2'
 }
 tasks.named('jar') {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from { commonJars.collect { zipTree(it) } }
+    from commonOutputs
     exclude 'fabric.mod.json', '**/*.mixins.json', 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
     from('../LICENSE')
     from(new File(upstream, 'LICENSE')) { rename { 'LICENSE-AdvancedLootInfo' } }

@@ -58,6 +58,7 @@ public final class LootJei implements IModPlugin {
         if (!visible.isEmpty()) LOG.info("Registered {} server drop pages in JEI",visible.size());
     }
     // Query JEI's real visible recipe index (also used by the isolated smoke driver).
+    static IJeiRuntime smokeRuntime() { return runtime; }
     static boolean hasVisibleDrop(String table,String item) {
         if (runtime == null) return false;
         ItemStack output = stack(item);

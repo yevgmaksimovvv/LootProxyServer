@@ -13,3 +13,9 @@ sourceSets.main.java.srcDir '../common/src/main/java'
 tasks.runServer { minecraftVersion('26.3') }
 
 tasks.named('jar') { from('../LICENSE') }
+
+if (providers.gradleProperty('nativeSmoke').isPresent()) {
+    tasks.runServer {
+        jvmArgs("-javaagent:" + rootProject.file('../native/agent/build/libs/LootProxyAccess-0.2.0-dev.jar').absolutePath)
+    }
+}

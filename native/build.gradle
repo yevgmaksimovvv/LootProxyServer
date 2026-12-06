@@ -1,0 +1,30 @@
+plugins {
+    id 'java'
+    id 'io.papermc.paperweight.userdev' version '2.0.0-beta.23'
+}
+group = 'io.github.yevgmaksimovvv'
+version = '0.2.0-dev'
+repositories {
+    mavenCentral()
+    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+}
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+def upstream = file(findProperty('upstreamDir') ?: '../upstream')
+// Use the original common compilation output, not Loom's multiple jar variants.
+def commonOutputs = files(['aci', 'ali'].collectMany { module ->
+    [new File(upstream, module + '/common/build/classes/java/main'),
+     new File(upstream, module + '/common/build/resources/main')]
+})
+commonOutputs.each { if (!it.isDirectory()) throw new GradleException("Missing upstream output: ${it}") }
+dependencies {
+    paperweight.paperDevBundle('26.3.build.272-stable')
+    compileOnly commonOutputs
+    compileOnly 'org.jetbrains:annotations:26.0.2'
+}
+tasks.named('jar') {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from commonOutputs
+    exclude 'fabric.mod.json', '**/*.mixins.json', 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
+    from('../LICENSE')
+    from(new File(upstream, 'LICENSE')) { rename { 'LICENSE-AdvancedLootInfo' } }
+}

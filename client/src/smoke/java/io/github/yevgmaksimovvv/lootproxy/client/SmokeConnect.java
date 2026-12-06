@@ -36,7 +36,12 @@ public final class SmokeConnect implements ClientModInitializer {
                 ConnectScreen.startConnecting(screen,client,ServerAddress.parseString(address),
                     new ServerData("LootProxy CI",address,ServerData.Type.OTHER),false,null);
             }
-            if(joined && !passed && LootJei.hasVisibleDrop("minecraft:entities/zombie","minecraft:nether_star")
+            if(joined && !passed && net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("ali")) {
+                if(NativeSmoke.verify(LootJei.smokeRuntime())) {
+                    passed=true;
+                    LOG.info("NATIVE SMOKE PASS: ALI JEI lookup and decoded 25% chance");
+                }
+            } else if(joined && !passed && LootJei.hasVisibleDrop("minecraft:entities/zombie","minecraft:nether_star")
                 && LootJei.hasVisibleDrop("minecraft:entities/zombie","minecraft:diamond")
                 && LootJei.hasMobUsage("minecraft:entities/zombie","minecraft:nether_star")) {
                 if(LootJei.hasVisibleDrop("minecraft:entities/zombie","minecraft:rotten_flesh"))

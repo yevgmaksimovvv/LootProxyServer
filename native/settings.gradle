@@ -1,0 +1,5 @@
+pluginManagement {
+    repositories { gradlePluginPortal(); maven { url = 'https://repo.papermc.io/repository/maven-public/' } }
+}
+rootProject.name = 'LootProxyNative'
+include 'agent'

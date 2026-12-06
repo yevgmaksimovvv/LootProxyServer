@@ -1,0 +1,54 @@
+name: Native ALI bridge
+on:
+  push:
+    paths: ['native/**', '.github/workflows/native.yml']
+  pull_request:
+    paths: ['native/**', '.github/workflows/native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yanny7/AdvancedLootInfo
+          ref: c8818b43eb006f68c342e40096ff1efa3e120fd9
+          path: upstream
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.1'
+      - run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --no-daemon --stacktrace
+      - run: find upstream/aci/common/build upstream/ali/common/build upstream/aci/fabric/build/libs upstream/ali/fabric/build/libs -maxdepth 2 -name '*.jar' -print
+      - run: gradle -p native build :agent:shadowJar --no-daemon --stacktrace
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-vulkan-drivers vulkan-tools mesa-utils
+      - run: python3 scripts/smoke.py --native
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-ali-development
+          path: |
+            native/build/libs/*.jar
+            native/agent/build/libs/LootProxyAccess-*.jar
+            upstream/aci/fabric/build/libs/*.jar
+            upstream/ali/fabric/build/libs/*.jar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-smoke-logs
+          path: |
+            paper-smoke.log
+            fabric-smoke.log
+            server/run/logs/latest.log
+            client/run/logs/latest.log
+            client/run/crash-reports/
+          if-no-files-found: warn

@@ -8,6 +8,10 @@ import time
 import urllib.request
 import hashlib
 import json
+import shutil
+import sys
+
+native = '--native' in sys.argv
 
 root = pathlib.Path(__file__).resolve().parent.parent
 server = root / "server" / "run"
@@ -24,7 +28,7 @@ pack = server / "world" / "datapacks" / "lootproxy-smoke"
 (pack / "pack.mcmeta").write_text(json.dumps({"pack":{"description":"LootProxy CI fixture","min_format":[121,0],"max_format":[121,0]}}))
 (pack / "data/minecraft/loot_table/entities/zombie.json").write_text(json.dumps({
     "type":"minecraft:entity","pools":[
-        {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:nether_star"}]},
+        {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:nether_star","weight":1},{"type":"minecraft:empty","weight":3}]},
         {"rolls":1,"entries":[{"type":"minecraft:loot_table","value":"lootproxy_test:gameplay/zombie_bonus"}]}
     ]
 }))
@@ -44,6 +48,10 @@ assert hashlib.sha256(proxy).hexdigest()=="09dfae4087d621c43fbd0e650731b7119f38e
 (plugins/"jreiproxyserver-26.3.1.jar").write_bytes(proxy)
 mods = client / "mods"
 mods.mkdir(exist_ok=True)
+if native:
+    shutil.copy2(root / "native/build/libs/LootProxyNative-0.2.0-dev.jar", plugins)
+    for module, name in [("aci","AdvancedCoreInfo-fabric-26.3-1.7.0.jar"),("ali","AdvancedLootInfo-fabric-26.3-2.7.0.jar")]:
+        shutil.copy2(root / "upstream" / module / "fabric/build/libs" / name, mods)
 for name, url, expected in [
     ("jei-26.3-fabric-31.24.0.132.jar", "https://cdn.modrinth.com/data/u6dRKJwZ/versions/s5IfQyC6/jei-26.3-fabric-31.24.0.132.jar", "5b23d4d79c29dff1f70bde3d3c71f1adcd9899c7cc5403446ad4af727f17372f3522eb4ee24c475d988a620bd393b8daba32a4d744bcc5522b13be705207f856"),
     ("mezz_config-26.3-fabric-0.7.1.jar", "https://cdn.modrinth.com/data/7tEfOcA7/versions/26GXFp06/mezz_config-26.3-fabric-0.7.1.jar", "3edb3239ece519c6de657d14faa17838afbe37f85cfe1d9b505f5519257794d929d18e54071e993efff26ac68ed98a6b05037db73f2c0d3da8f018733c3ebb6d"),
@@ -78,8 +86,8 @@ def wait(proc,log,patterns,seconds):
         time.sleep(2)
     raise RuntimeError(f"{log.name}: missing {patterns}\n{output[-6000:]}")
 try:
-    s,sl=launch("paper-smoke",["gradle","-p","server","runServer","--no-daemon","--console=plain"])
-    wait(s,sl,[r"Cached [1-9][0-9]* live loot tables",r"Enabling JReiProxyServer",r"Done \("],300)
+    s,sl=launch("paper-smoke",["gradle","-p","server","runServer","--no-daemon","--console=plain"] + (["-PnativeSmoke"] if native else []))
+    wait(s,sl,[r"Native ALI snapshot ready" if native else r"Cached [1-9][0-9]* live loot tables",r"Enabling JReiProxyServer",r"Done \("],300)
     env=os.environ.copy()
     # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
     # Mesa lavapipe also provides a software Vulkan fallback.
@@ -94,7 +102,10 @@ try:
     wait(c,cl,[r"SMOKE: initialized explicit client driver"],240)
     wait(c,cl,[r"SMOKE: explicitly connecting to"],120)
     wait(c,cl,[r"SMOKE: joined isolated Paper"],90)
-    wait(c,cl,[r"Received [1-9][0-9]* server entity loot tables",r"Registered [1-9][0-9]* server drop pages in JEI",r"SMOKE PASS: JEI output and usage searches include custom zombie drops and exclude vanilla rotten flesh"],90)
+    if native:
+        wait(c,cl,[r"Adding loot information to JEI",r"NATIVE SMOKE PASS: ALI JEI lookup and decoded 25% chance"],120)
+    else:
+        wait(c,cl,[r"Received [1-9][0-9]* server entity loot tables",r"Registered [1-9][0-9]* server drop pages in JEI",r"SMOKE PASS: JEI output and usage searches include custom zombie drops and exclude vanilla rotten flesh"],90)
     print("PASS: live Paper datapack override reached the Fabric client and actual JEI recipe lookup",flush=True)
 except BaseException:
     for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):

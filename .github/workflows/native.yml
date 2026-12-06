@@ -27,6 +27,10 @@ jobs:
           gradle-version: '9.7.1'
       - run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --no-daemon --stacktrace
       - run: gradle -p native build :agent:shadowJar --no-daemon --stacktrace
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-vulkan-drivers vulkan-tools mesa-utils
+      - run: python3 scripts/smoke.py --native
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
       - uses: actions/upload-artifact@v4
         with:
           name: native-ali-development
@@ -36,3 +40,14 @@ jobs:
             upstream/aci/fabric/build/libs/*.jar
             upstream/ali/fabric/build/libs/*.jar
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-smoke-logs
+          path: |
+            paper-smoke.log
+            fabric-smoke.log
+            server/run/logs/latest.log
+            client/run/logs/latest.log
+            client/run/crash-reports/
+          if-no-files-found: warn

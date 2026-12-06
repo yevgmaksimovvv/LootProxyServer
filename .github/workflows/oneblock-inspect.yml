@@ -1,0 +1,42 @@
+name: Inspect OneBlock fixture
+on:
+  push:
+    branches: [audit/oneblock-fixture]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download official map and inspect loot metadata
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 120 -o /tmp/oneblock.zip 'https://mediafilez.forgecdn.net/files/8978/909/Oneblock%20v3.4.8%20by%20Crimson%20Creations.zip'
+          echo '155a1adac41d25c7b3da20101756065973dd0b64  /tmp/oneblock.zip' | sha1sum -c
+          python3 - <<'PY'
+          import zipfile, json, collections, io
+          def inspect(z, label):
+              names = z.namelist()
+              print("archive", label, "entries", len(names))
+              print("world roots:", [n for n in names if n.endswith("/level.dat") or n=="level.dat"])
+              print("datapacks:", [n for n in names if n.endswith("pack.mcmeta")])
+              table_paths = [n for n in names if "/loot_table/" in n and n.endswith(".json")]
+              print("tables:", len(table_paths))
+              for n in table_paths:
+                  if "/loot_table/entities/" not in n: continue
+                  try:
+                      t = json.loads(z.read(n))
+                      summary = []
+                      for pool in t.get("pools", []):
+                          entries = pool.get("entries", [])
+                          summary.append({"rolls": pool.get("rolls"), "conditions":len(pool.get("conditions",[])),
+                              "entries":[(e.get("type"),e.get("name", e.get("value") if isinstance(e.get("value"),str) else None),e.get("weight",1),len(e.get("conditions",[])),len(e.get("functions",[]))) for e in entries]})
+                      print("entity table", n, json.dumps(summary)[:3500])
+                  except Exception as e:
+                      print("parse error", n, str(e))
+              for n in names:
+                  if "/datapacks/" in n and n.endswith(".zip"):
+                      with zipfile.ZipFile(io.BytesIO(z.read(n))) as inner: inspect(inner, n)
+          with zipfile.ZipFile("/tmp/oneblock.zip") as z: inspect(z, "OneBlock 3.4.8")
+          PY

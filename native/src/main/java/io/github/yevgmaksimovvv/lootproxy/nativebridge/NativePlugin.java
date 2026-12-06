@@ -13,13 +13,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
-import java.util.HashMap;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.logging.Level;
 import java.nio.file.Files;
 
@@ -27,11 +22,7 @@ import java.nio.file.Files;
 public final class NativePlugin extends JavaPlugin implements Listener {
     private static final String REQUEST = RequestLootDataMessage.TYPE.id().toString();
     private static final Set<String> OUT = AliFrames.CHANNELS;
-    private static final long REQUEST_INTERVAL_NANOS = 10_000_000_000L;
-    private static final int FRAMES_PER_TICK = 4;
-
-    private final Map<UUID, Iterator<AliFrames.Frame>> transfers = new LinkedHashMap<>();
-    private final Map<UUID, Long> lastRequest = new HashMap<>();
+    private final TransferQueue<AliFrames.Frame> transfers = new TransferQueue<>();
     private List<AliFrames.Frame> snapshot = List.of();
     private boolean registered;
 
@@ -90,7 +81,7 @@ public final class NativePlugin extends JavaPlugin implements Listener {
             snapshot = data.frames();
             getLogger().info("Native ALI snapshot ready: " + data.compressedBytes() + " compressed bytes, " + (snapshot.size() - 2) + " chunks");
         } catch (Exception | LinkageError e) {
-            transfers.clear();
+            transfers.clearTransfers();
             snapshot = List.of();
             getLogger().log(Level.SEVERE, "Native ALI snapshot unavailable", e);
         }
@@ -99,30 +90,21 @@ public final class NativePlugin extends JavaPlugin implements Listener {
     private void request(String channel, Player player, byte[] payload) {
         if (!REQUEST.equals(channel) || payload.length != 0 || snapshot.isEmpty()
                 || !player.getListeningPluginChannels().containsAll(OUT)) return;
-        var id = player.getUniqueId();
-        long now = System.nanoTime();
-        Long last = lastRequest.get(id);
-        if (transfers.containsKey(id) || (last != null && now - last < REQUEST_INTERVAL_NANOS)) return;
-        lastRequest.put(id, now);
-        transfers.put(id, snapshot.iterator());
+        transfers.request(player.getUniqueId(), snapshot, System.nanoTime());
     }
 
     private void sendTick() {
-        for (int i = 0; i < FRAMES_PER_TICK && !transfers.isEmpty(); i++) {
-            var entry = transfers.entrySet().iterator().next();
-            UUID id = entry.getKey();
-            var frames = entry.getValue();
-            transfers.remove(id);
+        transfers.sendTick((id, frame) -> {
             var player = getServer().getPlayer(id);
-            if (player == null || !player.isOnline() || !player.getListeningPluginChannels().containsAll(OUT)) continue;
+            if (player == null || !player.isOnline() || !player.getListeningPluginChannels().containsAll(OUT)) return false;
             try {
-                if (frames.hasNext()) {
-                    var frame = frames.next();
-                    player.sendPluginMessage(this, frame.channel(), frame.bytes());
-                }
-                if (frames.hasNext()) transfers.put(id, frames);
-            } catch (RuntimeException e) { getLogger().log(Level.WARNING, "ALI transfer failed for " + id, e); }
-        }
+                player.sendPluginMessage(this, frame.channel(), frame.bytes());
+                return true;
+            } catch (RuntimeException e) {
+                getLogger().log(Level.WARNING, "ALI transfer failed for " + id, e);
+                return false;
+            }
+        });
     }
 
     @EventHandler
@@ -130,13 +112,10 @@ public final class NativePlugin extends JavaPlugin implements Listener {
         getServer().getScheduler().runTask(this, this::rebuild);
     }
     @EventHandler public void quit(PlayerQuitEvent event) {
-        var id = event.getPlayer().getUniqueId();
-        transfers.remove(id);
-        lastRequest.remove(id);
+        transfers.forget(event.getPlayer().getUniqueId());
     }
     @Override public void onDisable() {
         transfers.clear();
-        lastRequest.clear();
         snapshot = List.of();
         getServer().getMessenger().unregisterIncomingPluginChannel(this);
         getServer().getMessenger().unregisterOutgoingPluginChannel(this);

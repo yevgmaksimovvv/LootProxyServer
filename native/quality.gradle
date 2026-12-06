@@ -9,3 +9,7 @@ pmd {
 spotbugs {
     toolVersion = '4.10.2'
 }
+
+tasks.withType(com.github.spotbugs.snom.SpotBugsTask).configureEach {
+    reports.create('xml') { required = true }
+}

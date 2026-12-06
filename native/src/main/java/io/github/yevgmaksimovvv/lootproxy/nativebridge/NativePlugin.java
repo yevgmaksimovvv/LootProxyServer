@@ -33,9 +33,8 @@ public final class NativePlugin extends JavaPlugin implements Listener {
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
-        PaperPlatformHelper.configuration = getDataFolder().toPath();
         try {
-            Files.createDirectories(PaperPlatformHelper.configuration);
+            Files.createDirectories(getDataFolder().toPath());
             PluginManager.getInstance().registerCommonEvent();
         } catch (Exception | LinkageError e) {
             getLogger().log(Level.SEVERE, "ALI initialization failed", e);

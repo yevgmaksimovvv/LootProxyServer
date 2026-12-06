@@ -70,4 +70,6 @@ See [protocol](docs/protocol.md), [changelog](CHANGELOG.md) and [CI](.github/wor
 
 ## License
 
+Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft. LootProxyServer is also independent of the upstream ALI project.
+
 [MIT](LICENSE). ALI and ACI are MIT-licensed projects by Yanny; their license is included in the server and agent artifacts.

@@ -9,6 +9,12 @@ import urllib.request
 import hashlib
 import json
 import shutil
+import argparse
+import zipfile
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--oneblock-zip', type=pathlib.Path)
+args = parser.parse_args()
 
 root = pathlib.Path(__file__).resolve().parent.parent
 server = root / "integration" / "server" / "run"
@@ -22,24 +28,46 @@ version = next(line.split("=", 1)[1] for line in (root / "native/gradle.properti
                if line.startswith("releaseVersion="))
 agent = root / f"native/agent/build/libs/LootProxyAccess-{version}.jar"
 (server / "eula.txt").write_text("eula=true\n")
-(server / "server.properties").write_text("online-mode=false\nwhite-list=false\nenforce-whitelist=false\nserver-ip=127.0.0.1\nserver-port=25577\nview-distance=3\nsimulation-distance=3\nspawn-protection=0\nlevel-type=minecraft:flat\ninitial-enabled-packs=vanilla,file/lootproxy-smoke\n")
+(server / "server.properties").write_text("online-mode=false\nwhite-list=false\nenforce-whitelist=false\nserver-ip=127.0.0.1\nserver-port=25577\nview-distance=3\nsimulation-distance=3\nspawn-protection=0\nlevel-type=minecraft:flat\ninitial-enabled-packs=vanilla,file/" + ("ob_system" if args.oneblock_zip else "lootproxy-smoke") + "\n")
 # Prevent first-launch screens from intercepting the test connection.
 (client / "options.txt").write_text("onboardAccessibility:false\nskipMultiplayerWarning:true\nenableVsync:false\nmaxFps:30\nrenderDistance:3\nsimulationDistance:5\n")
-# Prove datapack overrides actually reach JEI, not just vanilla tables.
-pack = server / "world" / "datapacks" / "lootproxy-smoke"
-(pack / "data/minecraft/loot_table/entities").mkdir(parents=True, exist_ok=True)
-(pack / "pack.mcmeta").write_text(json.dumps({"pack":{"description":"LootProxy CI fixture","min_format":[121,0],"max_format":[121,0]}}))
-(pack / "data/minecraft/loot_table/entities/zombie.json").write_text(json.dumps({
-    "type":"minecraft:entity","pools":[
-        {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:nether_star","weight":1},{"type":"minecraft:empty","weight":3}]},
-        {"rolls":1,"entries":[{"type":"minecraft:loot_table","value":"lootproxy_test:gameplay/zombie_bonus"}]}
-    ]
-}))
-bonus = pack / "data/lootproxy_test/loot_table/gameplay"
-bonus.mkdir(parents=True, exist_ok=True)
-(bonus / "zombie_bonus.json").write_text(json.dumps({
-    "pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]}]
-}))
+if args.oneblock_zip:
+    if hashlib.sha1(args.oneblock_zip.read_bytes()).hexdigest() != "155a1adac41d25c7b3da20101756065973dd0b64":
+        raise RuntimeError("Unexpected OneBlock archive")
+    with zipfile.ZipFile(args.oneblock_zip) as archive:
+        level = [pathlib.PurePosixPath(n) for n in archive.namelist()
+                 if pathlib.PurePosixPath(n).name == "level.dat"]
+        if len(level) != 1:
+            raise RuntimeError("Expected exactly one OneBlock world")
+        prefix = level[0].parent
+        for entry in archive.infolist():
+            path = pathlib.PurePosixPath(entry.filename)
+            if path.is_absolute() or ".." in path.parts:
+                raise RuntimeError("Invalid archive path")
+            if entry.is_dir() or not path.is_relative_to(prefix):
+                continue
+            destination = server / "world" / path.relative_to(prefix)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as source, destination.open("wb") as target:
+                shutil.copyfileobj(source, target)
+        if not (server / "world/datapacks/ob_system/pack.mcmeta").is_file():
+            raise RuntimeError("Missing OneBlock datapack")
+else:
+    # Prove datapack overrides actually reach JEI, not just vanilla tables.
+    pack = server / "world" / "datapacks" / "lootproxy-smoke"
+    (pack / "data/minecraft/loot_table/entities").mkdir(parents=True, exist_ok=True)
+    (pack / "pack.mcmeta").write_text(json.dumps({"pack":{"description":"LootProxy CI fixture","min_format":[121,0],"max_format":[121,0]}}))
+    (pack / "data/minecraft/loot_table/entities/zombie.json").write_text(json.dumps({
+        "type":"minecraft:entity","pools":[
+            {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:nether_star","weight":1},{"type":"minecraft:empty","weight":3}]},
+            {"rolls":1,"entries":[{"type":"minecraft:loot_table","value":"lootproxy_test:gameplay/zombie_bonus"}]}
+        ]
+    }))
+    bonus = pack / "data/lootproxy_test/loot_table/gameplay"
+    bonus.mkdir(parents=True, exist_ok=True)
+    (bonus / "zombie_bonus.json").write_text(json.dumps({
+        "pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]}]
+    }))
 # Test alongside the recipe proxy used on Paper servers.
 plugins = server / "plugins"
 plugins.mkdir(exist_ok=True)
@@ -97,6 +125,8 @@ try:
     s,sl=launch("paper-smoke",["gradle","-p","integration/server","runServer",f"-PagentJar={agent}","--no-daemon","--console=plain"])
     wait(s,sl,[r"Native ALI snapshot ready",r"Enabling JReiProxyServer",r"Done \("],300)
     env=os.environ.copy()
+    if args.oneblock_zip:
+        env['LOOTPROXY_SMOKE_ONEBLOCK'] = '1'
     # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
     # Mesa lavapipe also provides a software Vulkan fallback.
     env.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEO_FORCE_EGL="1",
@@ -110,7 +140,7 @@ try:
     wait(c,cl,[r"SMOKE: initialized explicit client driver"],240)
     wait(c,cl,[r"SMOKE: explicitly connecting to"],120)
     wait(c,cl,[r"SMOKE: joined isolated Paper"],90)
-    wait(c,cl,[r"Adding loot information to JEI",r"NATIVE SMOKE PASS: ALI JEI lookup and decoded 25% chance"],120)
+    wait(c,cl,[r"Adding loot information to JEI",r"ONEBLOCK SMOKE PASS" if args.oneblock_zip else r"NATIVE SMOKE PASS: ALI JEI lookup and decoded 25% chance"],120)
     print("PASS: live Paper datapack override reached the Fabric client and actual JEI recipe lookup",flush=True)
 except BaseException:
     for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):

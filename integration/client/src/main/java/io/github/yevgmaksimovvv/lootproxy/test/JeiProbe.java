@@ -44,22 +44,40 @@ public final class JeiProbe implements IModPlugin {
     static boolean verify() {
         if (runtime == null) return false;
 
-        var focus = runtime.getJeiHelpers().getFocusFactory().createFocus(
-                RecipeIngredientRole.OUTPUT, VanillaTypes.ITEM_STACK, Items.NETHER_STAR.getDefaultInstance());
-        var recipes = runtime.getRecipeManager().createRecipeLookup(TYPE).limitFocus(List.of(focus)).get();
-        var zombie = recipes.map(RecipeHolder::type)
-                .filter(recipe -> recipe.variant().toString().equals("minecraft:entities/zombie"))
-                .findFirst();
-        if (zombie.isEmpty()) return false;
-
-        var leaves = new ArrayList<IItemNode>();
-        collect(zombie.get().entry(), leaves);
+        if ("1".equals(System.getenv("LOOTPROXY_SMOKE_ONEBLOCK"))) {
+            return check("frog", Items.LILY_PAD, 1f)
+                    && check("spider", Items.SLIME_BALL, 1f)
+                    && check("chicken", Items.PUMPKIN_SEEDS, 0.25f)
+                    && check("pig", Items.CARROT, 0.5f);
+        }
+        var leaves = lookup("zombie", Items.NETHER_STAR);
+        if (leaves == null) return false;
         requireChance(leaves, Items.NETHER_STAR, 0.25f);
         requireChance(leaves, Items.DIAMOND, 1f);
         if (leaves.stream().anyMatch(leaf -> matches(leaf, Items.ROTTEN_FLESH))) {
             throw new IllegalStateException("ALI displays stale vanilla loot");
         }
         return true;
+    }
+
+    private static boolean check(String entity, Item item, float chance) {
+        var leaves = lookup(entity, item);
+        if (leaves == null) return false;
+        requireChance(leaves, item, chance);
+        return true;
+    }
+
+    private static List<IItemNode> lookup(String entity, Item item) {
+        var focus = runtime.getJeiHelpers().getFocusFactory().createFocus(
+                RecipeIngredientRole.OUTPUT, VanillaTypes.ITEM_STACK, item.getDefaultInstance());
+        var recipe = runtime.getRecipeManager().createRecipeLookup(TYPE).limitFocus(List.of(focus)).get()
+                .map(RecipeHolder::type)
+                .filter(value -> value.variant().toString().equals("minecraft:entities/" + entity))
+                .findFirst();
+        if (recipe.isEmpty()) return null;
+        var leaves = new ArrayList<IItemNode>();
+        collect(recipe.get().entry(), leaves);
+        return leaves;
     }
 
     private static void collect(IDataNode node, List<IItemNode> leaves) {

@@ -1,42 +1,53 @@
-name: Inspect OneBlock fixture
+name: OneBlock integration
 on:
   push:
     branches: [audit/oneblock-fixture]
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  inspect:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     steps:
-      - name: Download official map and inspect loot metadata
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yanny7/AdvancedLootInfo
+          ref: c8818b43eb006f68c342e40096ff1efa3e120fd9
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.1'
+      - name: Build ALI and ACI
+        run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --no-daemon --stacktrace
+      - name: Build and unit-test Paper bridge
+        run: gradle -p native build --no-daemon --stacktrace
+      - name: Record agent dependency resolution
+        run: gradle -p native :agent:dependencies --configuration runtimeClasspath --console=plain > agent-dependencies.txt
+      - name: Install headless graphics dependencies
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-vulkan-drivers vulkan-tools mesa-utils
+      - name: Download original map for isolated testing
         run: |
-          set -euo pipefail
-          curl --fail --location --retry 2 --max-time 120 -o /tmp/oneblock.zip 'https://mediafilez.forgecdn.net/files/8978/909/Oneblock%20v3.4.8%20by%20Crimson%20Creations.zip'
+          curl -fL --retry 3 'https://mediafilez.forgecdn.net/files/8978/909/Oneblock%20v3.4.8%20by%20Crimson%20Creations.zip' -o /tmp/oneblock.zip
           echo '155a1adac41d25c7b3da20101756065973dd0b64  /tmp/oneblock.zip' | sha1sum -c
-          python3 - <<'PY'
-          import zipfile, json, collections, io
-          def inspect(z, label):
-              names = z.namelist()
-              print("archive", label, "entries", len(names))
-              print("world roots:", [n for n in names if n.endswith("/level.dat") or n=="level.dat"])
-              print("datapacks:", [n for n in names if n.endswith("pack.mcmeta")])
-              table_paths = [n for n in names if "/loot_table/" in n and n.endswith(".json")]
-              print("tables:", len(table_paths))
-              for n in table_paths:
-                  if "/loot_table/entities/" not in n: continue
-                  try:
-                      t = json.loads(z.read(n))
-                      summary = []
-                      for pool in t.get("pools", []):
-                          entries = pool.get("entries", [])
-                          summary.append({"rolls": pool.get("rolls"), "conditions":len(pool.get("conditions",[])),
-                              "entries":[(e.get("type"),e.get("name", e.get("value") if isinstance(e.get("value"),str) else None),e.get("weight",1),len(e.get("conditions",[])),len(e.get("functions",[]))) for e in entries]})
-                      print("entity table", n, json.dumps(summary)[:3500])
-                  except Exception as e:
-                      print("parse error", n, str(e))
-              for n in names:
-                  if "/datapacks/" in n and n.endswith(".zip"):
-                      with zipfile.ZipFile(io.BytesIO(z.read(n))) as inner: inspect(inner, n)
-          with zipfile.ZipFile("/tmp/oneblock.zip") as z: inspect(z, "OneBlock 3.4.8")
-          PY
+      - name: Paper / Fabric / JEI integration
+        run: python3 scripts/smoke.py --oneblock-zip /tmp/oneblock.zip
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: oneblock-test-logs
+          path: |
+            paper-smoke.log
+            fabric-smoke.log
+          if-no-files-found: warn

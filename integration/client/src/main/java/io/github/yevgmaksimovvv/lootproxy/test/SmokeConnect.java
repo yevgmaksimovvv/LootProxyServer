@@ -37,7 +37,9 @@ public final class SmokeConnect implements ClientModInitializer {
             }
             if (joined && !passed && JeiProbe.verify()) {
                 passed = true;
-                LOG.info("NATIVE SMOKE PASS: ALI JEI lookup and decoded 25% chance");
+                LOG.info("1".equals(System.getenv("LOOTPROXY_SMOKE_ONEBLOCK"))
+                    ? "ONEBLOCK SMOKE PASS: four actual entity loot tables and decoded chances"
+                    : "NATIVE SMOKE PASS: ALI JEI lookup and decoded 25% chance");
             }
         });
     }

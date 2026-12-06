@@ -32,6 +32,8 @@ jobs:
         run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --no-daemon --stacktrace
       - name: Build and unit-test Paper bridge
         run: gradle -p native build --no-daemon --stacktrace
+      - name: Record agent dependency resolution
+        run: gradle -p native :agent:dependencies --configuration runtimeClasspath --console=plain > agent-dependencies.txt
       - name: Install headless graphics dependencies
         run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-vulkan-drivers vulkan-tools mesa-utils
       - name: Paper / Fabric / JEI integration
@@ -48,6 +50,8 @@ jobs:
           cp upstream/aci/fabric/build/libs/AdvancedCoreInfo-fabric-26.3-1.7.0.jar dist/
           cp upstream/ali/fabric/build/libs/AdvancedLootInfo-fabric-26.3-2.7.0.jar dist/
           (cd dist && sha256sum *.jar > SHA256SUMS)
+      - name: Verify release contents
+        run: python3 scripts/check_dist.py
       - uses: actions/upload-artifact@v4
         with:
           name: LootProxyServer
@@ -63,7 +67,9 @@ jobs:
             integration/server/run/logs/latest.log
             integration/client/run/logs/latest.log
             integration/client/run/crash-reports/
-            native/build/reports/tests/
+            native/build/reports/
+            native/agent/build/reports/
+            agent-dependencies.txt
           if-no-files-found: warn
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

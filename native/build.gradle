@@ -1,5 +1,6 @@
 plugins {
     id 'java'
+    id 'com.github.spotbugs' version '6.5.6' apply false
     id 'io.papermc.paperweight.userdev' version '2.0.0-beta.23'
 }
 group = 'io.github.yevgmaksimovvv'
@@ -35,3 +36,21 @@ tasks.named('jar') {
     from('../LICENSE')
     from(new File(upstream, 'LICENSE')) { rename { 'LICENSE-AdvancedLootInfo' } }
 }
+
+apply from: 'quality.gradle'
+
+configurations { cpd }
+dependencies {
+    cpd 'net.sourceforge.pmd:pmd-cli:7.30.0'
+    cpd 'net.sourceforge.pmd:pmd-java:7.30.0'
+}
+tasks.register('cpd', JavaExec) {
+    group = 'verification'
+    description = 'Detect duplicate Java code in the bridge and agent.'
+    classpath = configurations.cpd
+    mainClass = 'net.sourceforge.pmd.cli.PmdCli'
+    args 'cpd', '--minimum-tokens', '60', '--language', 'java',
+         '--dir', file('src/main/java').absolutePath,
+         '--dir', file('agent/src/main/java').absolutePath, '--format', 'text'
+}
+tasks.named('check') { dependsOn tasks.named('cpd') }

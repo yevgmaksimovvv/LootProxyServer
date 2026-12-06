@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/yevgmaksimovvv/LootProxyServer?include_prereleases)](https://github.com/yevgmaksimovvv/LootProxyServer/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Advanced Loot Info](https://github.com/yanny7/AdvancedLootInfo) server support for Paper. The bridge reads the active Minecraft loot registry, including datapack overrides, and sends ALI's original loot tree to Fabric clients. The upstream mod provides the JEI interface, probability calculations, conditions and tooltips.
+Independent [Advanced Loot Info](https://github.com/yanny7/AdvancedLootInfo) server support for Paper. The bridge reads the active Minecraft loot registry, including datapack overrides, and sends ALI's original loot tree to Fabric clients. The upstream mod provides the JEI interface, probability calculations, conditions and tooltips.
 
 ## Compatibility
 
@@ -28,11 +28,11 @@ Download the matching release or [CI artifact](https://github.com/yevgmaksimovvv
 **Paper server**
 
 1. Stop the server. Remove the old LootProxyServer plugin if upgrading from 0.1.0.
-2. Place `LootProxyNative-0.2.0-rc.1.jar` in `plugins/` and `LootProxyAccess-0.2.0-rc.1.jar` in `lib/` (not in `plugins/`).
+2. Place `LootProxyNative-0.2.0-rc.2.jar` in `plugins/` and `LootProxyAccess-0.2.0-rc.2.jar` in `lib/` (not in `plugins/`).
 3. Add the Java agent to the server's JVM arguments, before `-jar`:
 
 ```sh
-java -javaagent:lib/LootProxyAccess-0.2.0-rc.1.jar -jar paper.jar nogui
+java -javaagent:lib/LootProxyAccess-0.2.0-rc.2.jar -jar paper.jar nogui
 ```
 
 Keep existing JVM memory arguments. The agent and plugin must come from the same build.
@@ -61,6 +61,8 @@ git -C upstream checkout c8818b43eb006f68c342e40096ff1efa3e120fd9
 gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar
 gradle -p native build
 ```
+
+The build includes PMD, CPD and SpotBugs checks for project-owned Java code. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
 
 The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The integration fixture starts a loopback Paper server and a Fabric client with the original ALI/ACI mods; it verifies a weighted 25% drop, a nested guaranteed drop and removal of the vanilla drop from the JEI index.
 

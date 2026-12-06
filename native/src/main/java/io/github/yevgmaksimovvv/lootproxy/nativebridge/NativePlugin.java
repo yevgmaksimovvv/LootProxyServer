@@ -51,6 +51,7 @@ public final class NativePlugin extends JavaPlugin implements Listener {
     }
 
     private void rebuild() {
+        long start = System.nanoTime();
         try {
             var server = ((CraftServer) getServer()).getServer();
             var manager = PluginManager.getInstance();
@@ -79,7 +80,7 @@ public final class NativePlugin extends JavaPlugin implements Listener {
 
             var data = AliFrames.encode(engine.getChunks(), server.overworld().registryAccess());
             snapshot = data.frames();
-            getLogger().info("Native ALI snapshot ready: " + data.compressedBytes() + " compressed bytes, " + (snapshot.size() - 2) + " chunks");
+            getLogger().info("Native ALI snapshot ready: " + data.compressedBytes() + " compressed bytes, " + (snapshot.size() - 2) + " chunks, " + (System.nanoTime() - start) / 1_000_000 + " ms");
         } catch (Exception | LinkageError e) {
             transfers.clearTransfers();
             snapshot = List.of();

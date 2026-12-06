@@ -3,38 +3,40 @@ package io.github.yevgmaksimovvv.lootproxy.nativebridge;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import com.yanny.ali.manager.PluginManager;
-import com.yanny.ali.network.*;
+import com.yanny.ali.network.RequestLootDataMessage;
 import io.papermc.paper.event.server.ServerResourcesReloadedEvent;
 import net.minecraft.resources.FileToIdConverter;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.loot.LootTable;
 import org.bukkit.craftbukkit.CraftServer;
 import org.bukkit.entity.Player;
-import org.bukkit.event.*;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
-import java.io.ByteArrayOutputStream;
-import java.nio.ByteBuffer;
-import java.util.*;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.logging.Level;
+import java.nio.file.Files;
 
 /** Paper lifecycle and transport only; extraction and probability evaluation are upstream ALI. */
 public final class NativePlugin extends JavaPlugin implements Listener {
-    private static final String REQUEST = "ali:request_loot_data";
-    private static final String START = "ali:loot_table_start";
-    private static final String CHUNK = "ali:loot_data_chunk";
-    private static final String DONE = "ali:loot_table_done";
-    private static final Set<String> OUT = Set.of(START, CHUNK, DONE);
-    private static final int CHUNK_SIZE = 24 * 1024;
-    private static final int MAX_BYTES = 64 * 1024 * 1024;
-    private record Frame(String channel, byte[] bytes) {}
-    private final Map<UUID, Iterator<Frame>> transfers = new LinkedHashMap<>();
+    private static final String REQUEST = RequestLootDataMessage.TYPE.id().toString();
+    private static final Set<String> OUT = AliFrames.CHANNELS;
+    private static final long REQUEST_INTERVAL_NANOS = 10_000_000_000L;
+    private static final int FRAMES_PER_TICK = 4;
+
+    private final Map<UUID, Iterator<AliFrames.Frame>> transfers = new LinkedHashMap<>();
     private final Map<UUID, Long> lastRequest = new HashMap<>();
-    private List<Frame> snapshot = List.of();
-    private AbstractServer engine;
+    private List<AliFrames.Frame> snapshot = List.of();
     private boolean registered;
 
-    @Override public void onEnable() {
+    @Override
+    public void onEnable() {
         if (!Boolean.getBoolean("lootproxy.ali.access.active") || System.getProperty("lootproxy.ali.access.failed") != null) {
             getLogger().severe("Start Paper with the matching LootProxyAccess Java agent before enabling LootProxyNative.");
             getServer().getPluginManager().disablePlugin(this);
@@ -42,12 +44,7 @@ public final class NativePlugin extends JavaPlugin implements Listener {
         }
         PaperPlatformHelper.configuration = getDataFolder().toPath();
         try {
-            java.nio.file.Files.createDirectories(PaperPlatformHelper.configuration);
-            engine = new AbstractServer() {
-                @Override protected void sendStartMessage(ServerPlayer p, StartMessage m) { throw new UnsupportedOperationException("Use bounded Paper transport"); }
-                @Override protected void sendLootDataChunkMessage(ServerPlayer p, LootDataChunkMessage m) { throw new UnsupportedOperationException("Use bounded Paper transport"); }
-                @Override protected void sendDoneMessage(ServerPlayer p, DoneMessage m) { throw new UnsupportedOperationException("Use bounded Paper transport"); }
-            };
+            Files.createDirectories(PaperPlatformHelper.configuration);
             PluginManager.getInstance().registerCommonEvent();
         } catch (Exception | LinkageError e) {
             getLogger().log(Level.SEVERE, "ALI initialization failed", e);
@@ -71,9 +68,9 @@ public final class NativePlugin extends JavaPlugin implements Listener {
                 registered = true;
             } else manager.reloadServer();
 
+            var engine = new AliEngine();
             var provider = server.reloadableRegistries().lookup();
             var fake = engine.getFakeLootDataManager(provider);
-            fake.clearLootTables();
             var converter = FileToIdConverter.json("fake_loot");
             var ops = provider.createSerializationContext(JsonOps.INSTANCE);
             for (var entry : converter.listMatchingResources(server.getResourceManager()).entrySet()) {
@@ -89,37 +86,14 @@ public final class NativePlugin extends JavaPlugin implements Listener {
                 throw new IllegalStateException("Access transformation failed: " + System.getProperty("lootproxy.ali.access.failed"));
             }
 
-            var bytes = new ByteArrayOutputStream();
-            for (var chunk : engine.getChunks()) {
-                if (chunk.data().length > MAX_BYTES - bytes.size()) throw new IllegalStateException("ALI snapshot exceeds 64 MiB");
-                bytes.writeBytes(chunk.data());
-            }
-            if (bytes.size() == 0) throw new IllegalStateException("ALI generated an empty snapshot");
-            snapshot = frames(bytes.toByteArray());
-            getLogger().info("Native ALI snapshot ready: " + bytes.size() + " compressed bytes, " + (snapshot.size() - 2) + " chunks");
+            var data = AliFrames.encode(engine.getChunks(), server.overworld().registryAccess());
+            snapshot = data.frames();
+            getLogger().info("Native ALI snapshot ready: " + data.compressedBytes() + " compressed bytes, " + (snapshot.size() - 2) + " chunks");
         } catch (Exception | LinkageError e) {
+            transfers.clear();
             snapshot = List.of();
             getLogger().log(Level.SEVERE, "Native ALI snapshot unavailable", e);
         }
-    }
-
-    private static List<Frame> frames(byte[] compressed) {
-        int count = (compressed.length + CHUNK_SIZE - 1) / CHUNK_SIZE;
-        var frames = new ArrayList<Frame>(count + 2);
-        frames.add(new Frame(START, ByteBuffer.allocate(4).putInt(count).array()));
-        for (int i = 0; i < count; i++) {
-            int offset = i * CHUNK_SIZE;
-            int length = Math.min(CHUNK_SIZE, compressed.length - offset);
-            var buffer = new ByteArrayOutputStream(length + 8);
-            buffer.writeBytes(ByteBuffer.allocate(4).putInt(i).array());
-            int n = length;
-            while ((n & ~0x7f) != 0) { buffer.write((n & 0x7f) | 0x80); n >>>= 7; }
-            buffer.write(n);
-            buffer.write(compressed, offset, length);
-            frames.add(new Frame(CHUNK, buffer.toByteArray()));
-        }
-        frames.add(new Frame(DONE, new byte[0]));
-        return List.copyOf(frames);
     }
 
     private void request(String channel, Player player, byte[] payload) {
@@ -128,13 +102,13 @@ public final class NativePlugin extends JavaPlugin implements Listener {
         var id = player.getUniqueId();
         long now = System.nanoTime();
         Long last = lastRequest.get(id);
-        if (transfers.containsKey(id) || (last != null && now - last < 10_000_000_000L)) return;
+        if (transfers.containsKey(id) || (last != null && now - last < REQUEST_INTERVAL_NANOS)) return;
         lastRequest.put(id, now);
         transfers.put(id, snapshot.iterator());
     }
 
     private void sendTick() {
-        for (int i = 0; i < 4 && !transfers.isEmpty(); i++) {
+        for (int i = 0; i < FRAMES_PER_TICK && !transfers.isEmpty(); i++) {
             var entry = transfers.entrySet().iterator().next();
             UUID id = entry.getKey();
             var frames = entry.getValue();
@@ -151,17 +125,24 @@ public final class NativePlugin extends JavaPlugin implements Listener {
         }
     }
 
-    @EventHandler public void reload(ServerResourcesReloadedEvent event) {
+    @EventHandler
+    public void reload(ServerResourcesReloadedEvent event) {
         getServer().getScheduler().runTask(this, this::rebuild);
     }
     @EventHandler public void quit(PlayerQuitEvent event) {
         var id = event.getPlayer().getUniqueId();
-        transfers.remove(id); lastRequest.remove(id);
+        transfers.remove(id);
+        lastRequest.remove(id);
     }
     @Override public void onDisable() {
-        transfers.clear(); lastRequest.clear(); snapshot = List.of();
+        transfers.clear();
+        lastRequest.clear();
+        snapshot = List.of();
         getServer().getMessenger().unregisterIncomingPluginChannel(this);
         getServer().getMessenger().unregisterOutgoingPluginChannel(this);
-        if (registered) { PluginManager.getInstance().deregisterServerEvent(); registered = false; }
+        if (registered) {
+            PluginManager.getInstance().deregisterServerEvent();
+            registered = false;
+        }
     }
 }

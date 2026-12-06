@@ -9,16 +9,18 @@ import urllib.request
 import hashlib
 import json
 import shutil
-import sys
-import zipfile
-
-native = '--native' in sys.argv
 
 root = pathlib.Path(__file__).resolve().parent.parent
-server = root / "server" / "run"
-client = root / "client" / "run"
-server.mkdir(parents=True, exist_ok=True)
-client.mkdir(parents=True, exist_ok=True)
+server = root / "integration" / "server" / "run"
+client = root / "integration" / "client" / "run"
+# Both run directories belong exclusively to this integration fixture.
+for run in (server, client):
+    if run.exists():
+        shutil.rmtree(run)
+    run.mkdir(parents=True)
+version = next(line.split("=", 1)[1] for line in (root / "native/gradle.properties").read_text().splitlines()
+               if line.startswith("releaseVersion="))
+agent = root / f"native/agent/build/libs/LootProxyAccess-{version}.jar"
 (server / "eula.txt").write_text("eula=true\n")
 (server / "server.properties").write_text("online-mode=false\nwhite-list=false\nenforce-whitelist=false\nserver-ip=127.0.0.1\nserver-port=25577\nview-distance=3\nsimulation-distance=3\nspawn-protection=0\nlevel-type=minecraft:flat\ninitial-enabled-packs=vanilla,file/lootproxy-smoke\n")
 # Prevent first-launch screens from intercepting the test connection.
@@ -42,37 +44,27 @@ bonus.mkdir(parents=True, exist_ok=True)
 plugins = server / "plugins"
 plugins.mkdir(exist_ok=True)
 req = urllib.request.Request("https://github.com/VanillaChan6571/JReiServerProxy/releases/download/26.3.1/jreiproxyserver-26.3.1.jar",
-    headers={"User-Agent":"LootProxyServer-CI/0.1"})
+    headers={"User-Agent":"LootProxyServer-CI/0.2"})
 with urllib.request.urlopen(req,timeout=60) as response:
     proxy = response.read()
-assert hashlib.sha256(proxy).hexdigest()=="09dfae4087d621c43fbd0e650731b7119f38e202dadd9857a1affd29f15b4361"
+if hashlib.sha256(proxy).hexdigest() !="09dfae4087d621c43fbd0e650731b7119f38e202dadd9857a1affd29f15b4361":
+    raise RuntimeError("JReiProxyServer checksum mismatch")
 (plugins/"jreiproxyserver-26.3.1.jar").write_bytes(proxy)
 mods = client / "mods"
 mods.mkdir(exist_ok=True)
-if native:
-    shutil.copy2(root / "native/build/libs/LootProxyNative-0.2.0-dev.jar", plugins)
-    for module in ("aci", "ali"):
-        candidates = []
-        for jar in (root / "upstream" / module / "fabric/build/libs").glob("*.jar"):
-            if any(mark in jar.stem for mark in ("-raw", "-sources", "-javadoc")):
-                continue
-            with zipfile.ZipFile(jar) as z:
-                if "fabric.mod.json" not in z.namelist():
-                    continue
-                metadata = json.loads(z.read("fabric.mod.json"))
-                if metadata["id"] == module and any(n.startswith("com/yanny/" + module + "/manager/") for n in z.namelist()):
-                    candidates.append(jar)
-        if len(candidates) != 1:
-            raise RuntimeError(f"Expected one complete {module} Fabric artifact: {candidates}")
-        shutil.copy2(candidates[0], mods)
+shutil.copy2(root / f"native/build/libs/LootProxyNative-{version}.jar", plugins)
+for module, name in (("aci", "AdvancedCoreInfo-fabric-26.3-1.7.0.jar"),
+                     ("ali", "AdvancedLootInfo-fabric-26.3-2.7.0.jar")):
+    shutil.copy2(root / "upstream" / module / "fabric/build/libs" / name, mods)
 for name, url, expected in [
     ("jei-26.3-fabric-31.24.0.132.jar", "https://cdn.modrinth.com/data/u6dRKJwZ/versions/s5IfQyC6/jei-26.3-fabric-31.24.0.132.jar", "5b23d4d79c29dff1f70bde3d3c71f1adcd9899c7cc5403446ad4af727f17372f3522eb4ee24c475d988a620bd393b8daba32a4d744bcc5522b13be705207f856"),
     ("mezz_config-26.3-fabric-0.7.1.jar", "https://cdn.modrinth.com/data/7tEfOcA7/versions/26GXFp06/mezz_config-26.3-fabric-0.7.1.jar", "3edb3239ece519c6de657d14faa17838afbe37f85cfe1d9b505f5519257794d929d18e54071e993efff26ac68ed98a6b05037db73f2c0d3da8f018733c3ebb6d"),
 ]:
-    req=urllib.request.Request(url,headers={"User-Agent":"LootProxyServer-CI/0.1"})
+    req=urllib.request.Request(url,headers={"User-Agent":"LootProxyServer-CI/0.2"})
     with urllib.request.urlopen(req,timeout=60) as response:
         data=response.read()
-    assert hashlib.sha512(data).hexdigest()==expected
+    if hashlib.sha512(data).hexdigest() != expected:
+        raise RuntimeError(f"Checksum mismatch: {name}")
     (mods/name).write_bytes(data)
 
 procs=[]
@@ -99,8 +91,8 @@ def wait(proc,log,patterns,seconds):
         time.sleep(2)
     raise RuntimeError(f"{log.name}: missing {patterns}\n{output[-6000:]}")
 try:
-    s,sl=launch("paper-smoke",["gradle","-p","server","runServer","--no-daemon","--console=plain"] + (["-PnativeSmoke"] if native else []))
-    wait(s,sl,[r"Native ALI snapshot ready" if native else r"Cached [1-9][0-9]* live loot tables",r"Enabling JReiProxyServer",r"Done \("],300)
+    s,sl=launch("paper-smoke",["gradle","-p","integration/server","runServer",f"-PagentJar={agent}","--no-daemon","--console=plain"])
+    wait(s,sl,[r"Native ALI snapshot ready",r"Enabling JReiProxyServer",r"Done \("],300)
     env=os.environ.copy()
     # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
     # Mesa lavapipe also provides a software Vulkan fallback.
@@ -111,14 +103,11 @@ try:
         env["VK_DRIVER_FILES"]=str(drivers[0])
     c,cl=launch("fabric-smoke",["xvfb-run","-a","-s",
         "-screen 0 1280x720x24 +extension GLX +render -noreset",
-        "gradle","-p","client","runClient","-Psmoke","--no-daemon","--console=plain"],env=env)
+        "gradle","-p","integration/client","runClient","--no-daemon","--console=plain"],env=env)
     wait(c,cl,[r"SMOKE: initialized explicit client driver"],240)
     wait(c,cl,[r"SMOKE: explicitly connecting to"],120)
     wait(c,cl,[r"SMOKE: joined isolated Paper"],90)
-    if native:
-        wait(c,cl,[r"Adding loot information to JEI",r"NATIVE SMOKE PASS: ALI JEI lookup and decoded 25% chance"],120)
-    else:
-        wait(c,cl,[r"Received [1-9][0-9]* server entity loot tables",r"Registered [1-9][0-9]* server drop pages in JEI",r"SMOKE PASS: JEI output and usage searches include custom zombie drops and exclude vanilla rotten flesh"],90)
+    wait(c,cl,[r"Adding loot information to JEI",r"NATIVE SMOKE PASS: ALI JEI lookup and decoded 25% chance"],120)
     print("PASS: live Paper datapack override reached the Fabric client and actual JEI recipe lookup",flush=True)
 except BaseException:
     for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):

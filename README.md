@@ -1,70 +1,71 @@
 # LootProxyServer
 
-[![CI](https://github.com/yevgmaksimovvv/LootProxyServer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yevgmaksimovvv/LootProxyServer/actions/workflows/ci.yml)
+[![Build & integration](https://github.com/yevgmaksimovvv/LootProxyServer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yevgmaksimovvv/LootProxyServer/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/yevgmaksimovvv/LootProxyServer?include_prereleases)](https://github.com/yevgmaksimovvv/LootProxyServer/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Show server-side mob drops in Just Enough Items (JEI) on a Paper server. LootProxyServer reads the server's loaded loot tables, including datapack overrides, and sends them to a companion Fabric mod.
+[Advanced Loot Info](https://github.com/yanny7/AdvancedLootInfo) server support for Paper. The bridge reads the active Minecraft loot registry, including datapack overrides, and sends ALI's original loot tree to Fabric clients. The upstream mod provides the JEI interface, probability calculations, conditions and tooltips.
 
 ## Compatibility
 
-| Component | Supported version |
+| Component | Version |
 | --- | --- |
 | Minecraft / Paper | 26.3 |
 | Java | 25 |
+| Advanced Loot Info | 2.7.0 |
+| Advanced Core Info | 1.7.0 |
 | Fabric Loader | 0.19.5 |
 | Fabric API | 0.168.0+26.3 |
 | JEI | 31.24.0.132 |
 | MezzConfig | 0.7.1 |
 
+Tested alongside [JReiProxyServer 26.3.1](https://github.com/VanillaChan6571/JReiServerProxy).
+
 ## Installation
 
-Download both JARs from [Releases](https://github.com/yevgmaksimovvv/LootProxyServer/releases).
+Download the matching release or [CI artifact](https://github.com/yevgmaksimovvv/LootProxyServer/actions/workflows/ci.yml).
 
-| Server | Client |
-| --- | --- |
-| Stop Paper. | Close Minecraft. |
-| Place `LootProxyServer-0.1.0.jar` in `plugins/`. | Place `LootProxyClient-0.1.0.jar` in `mods/`. |
-| Start Paper. | Install [Fabric API](https://modrinth.com/mod/fabric-api), [JEI](https://modrinth.com/mod/jei) and its required dependencies. Start Minecraft and join. |
+**Paper server**
 
-Both components are required. Advanced Loot Info and Just Enough Resources are not required. LootProxyServer can be used alongside [JReiProxyServer](https://github.com/VanillaChan6571/JReiServerProxy), which synchronizes crafting recipes rather than loot.
+1. Stop the server. Remove the old LootProxyServer plugin if upgrading from 0.1.0.
+2. Place `LootProxyNative-0.2.0-rc.1.jar` in `plugins/` and `LootProxyAccess-0.2.0-rc.1.jar` in `lib/` (not in `plugins/`).
+3. Add the Java agent to the server's JVM arguments, before `-jar`:
 
-## Usage
+```sh
+java -javaagent:lib/LootProxyAccess-0.2.0-rc.1.jar -jar paper.jar nogui
+```
 
-- Hover over an item in JEI and press **R** to open its recipes. Select **Server mob drops** to see loot sources.
-- Hover over a vanilla mob's spawn egg and press **U** to browse its possible drops.
-- Hover over the output slot to inspect the loot table identifier and recorded conditions or modifiers.
-- Reconnect after a datapack reload to refresh the client-side index.
+Keep existing JVM memory arguments. The agent and plugin must come from the same build.
 
-No commands, operator permissions or changes to gameplay are required.
+**Fabric client**
 
-## Features
+Install the matching `AdvancedLootInfo-fabric-26.3-2.7.0.jar` and `AdvancedCoreInfo-fabric-26.3-1.7.0.jar`, [Fabric API](https://modrinth.com/mod/fabric-api), [JEI](https://modrinth.com/mod/jei) and its dependencies in `mods/`. Remove LootProxyClient 0.1.0 if installed.
 
-- Reads live loot tables after datapack overrides have been applied.
-- Supports nested loot-table references, item tags and grouped entries.
-- Includes custom tables under `entity/` and `entities/`, in any namespace.
-- Sends compressed, bounded snapshots only to clients requesting loot data.
-- Clears visible loot entries when leaving a server.
+Join the server and use ALI's normal JEI categories. No commands or operator privileges are required. Reconnect after reloading datapacks.
 
-## Limitations
+## Scope
 
-The viewer lists **possible base items**, not guaranteed drops or exact drop probabilities. Conditions, weights and modifiers are shown as loot rules rather than evaluated against a simulated kill. Item transformations, plugin-generated drops, command-generated rewards and entity-specific runtime loot assignments are not fully represented. A missing entry is not proof that an item cannot drop.
-
-All loaded loot tables may be sent to a client, including tables not displayed in JEI. Do not use the plugin if those tables must remain private. Folia and other Minecraft versions are not supported.
+- Vanilla and datapack loot tables, nested references, weighted entries and conditional probabilities are evaluated by ALI.
+- Block, entity, gameplay and trade categories use the upstream ALI engine and client.
+- Arbitrary plugin event-driven loot changes, command rewards and loader-specific integrations are not discovered automatically.
+- The server exposes loot information to compatible connected clients. Do not deploy where loot rules must remain secret.
+- Paper 26.3 is the supported target. Folia and other Minecraft versions are untested. The Java agent requires a full server restart.
 
 ## Development
 
-JDK 25 and Gradle 9.7.1 are required.
+Requires JDK 25 and Gradle 9.7.1.
 
 ```sh
-gradle -p common test
-gradle -p server build
-gradle -p client build
+git clone https://github.com/yanny7/AdvancedLootInfo.git upstream
+git -C upstream checkout c8818b43eb006f68c342e40096ff1efa3e120fd9
+gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar
+gradle -p native build
 ```
 
-The server and client artifacts are written to their respective `build/libs/` directories. The [CI workflow](.github/workflows/ci.yml) also runs a Paper/Fabric/JEI integration test with a custom datapack.
+The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The integration fixture starts a loopback Paper server and a Fabric client with the original ALI/ACI mods; it verifies a weighted 25% drop, a nested guaranteed drop and removal of the vanilla drop from the JEI index.
 
-See [protocol documentation](docs/protocol.md) for the wire format and lifecycle.
+See [protocol](docs/protocol.md), [changelog](CHANGELOG.md) and [CI](.github/workflows/ci.yml). The 0.1.0 implementation remains available at [v0.1.0](https://github.com/yevgmaksimovvv/LootProxyServer/tree/v0.1.0).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). ALI and ACI are MIT-licensed projects by Yanny; their license is included in the server and agent artifacts.

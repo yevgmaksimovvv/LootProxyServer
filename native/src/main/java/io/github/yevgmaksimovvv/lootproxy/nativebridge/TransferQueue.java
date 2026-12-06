@@ -16,9 +16,10 @@ final class TransferQueue<T> {
 
     void request(UUID id, List<T> snapshot, long now) {
         Long last = lastRequest.get(id);
-        if (snapshot.isEmpty() || transfers.containsKey(id)
-                || (last != null && now - last < REQUEST_INTERVAL_NANOS)) return;
+        if (snapshot.isEmpty() || (last != null && now - last < REQUEST_INTERVAL_NANOS)) return;
         lastRequest.put(id, now);
+        // A retry starts a fresh stream; the client may have discarded previous chunks.
+        transfers.remove(id);
         transfers.put(id, snapshot.iterator());
     }
 

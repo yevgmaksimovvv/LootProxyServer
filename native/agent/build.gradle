@@ -1,0 +1,29 @@
+plugins {
+    id 'java'
+    id 'com.gradleup.shadow' version '9.4.1'
+}
+group = 'io.github.yevgmaksimovvv'
+version = '0.2.0-dev'
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.fabricmc.net/' }
+}
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+dependencies {
+    implementation 'net.fabricmc:access-widener:2.1.0'
+    implementation 'org.ow2.asm:asm:9.10.1'
+}
+def upstream = rootProject.file(rootProject.findProperty('upstreamDir') ?: '../upstream')
+tasks.named('processResources') {
+    from(new File(upstream, 'ali/common/src/main/resources/ali.accesswidener'))
+    from(new File(upstream, 'aci/common/src/main/resources/aci.accesswidener'))
+    from(new File(upstream, 'LICENSE')) { rename { 'LICENSE-AdvancedLootInfo' } }
+}
+tasks.named('shadowJar') {
+    archiveBaseName = 'LootProxyAccess'
+    archiveClassifier = ''
+    relocate 'net.fabricmc.accesswidener', 'io.github.yevgmaksimovvv.lootproxy.agent.internal.aw'
+    relocate 'org.objectweb.asm', 'io.github.yevgmaksimovvv.lootproxy.agent.internal.asm'
+    manifest { attributes 'Premain-Class': 'io.github.yevgmaksimovvv.lootproxy.agent.AccessAgent' }
+}
+tasks.named('build') { dependsOn tasks.named('shadowJar') }

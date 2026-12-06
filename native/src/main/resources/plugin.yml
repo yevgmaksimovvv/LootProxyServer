@@ -1,0 +1,6 @@
+name: LootProxyNative
+version: '0.2.0-dev'
+main: io.github.yevgmaksimovvv.lootproxy.nativebridge.NativePlugin
+api-version: '26.2'
+load: POSTWORLD
+description: Advanced Loot Info server engine for Paper

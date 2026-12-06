@@ -1,0 +1,38 @@
+name: Native ALI bridge
+on:
+  push:
+    paths: ['native/**', '.github/workflows/native.yml']
+  pull_request:
+    paths: ['native/**', '.github/workflows/native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yanny7/AdvancedLootInfo
+          ref: c8818b43eb006f68c342e40096ff1efa3e120fd9
+          path: upstream
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.1'
+      - run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --no-daemon --stacktrace
+      - run: gradle -p native build :agent:shadowJar --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-ali-development
+          path: |
+            native/build/libs/*.jar
+            native/agent/build/libs/LootProxyAccess-*.jar
+            upstream/aci/fabric/build/libs/*.jar
+            upstream/ali/fabric/build/libs/*.jar
+          if-no-files-found: error

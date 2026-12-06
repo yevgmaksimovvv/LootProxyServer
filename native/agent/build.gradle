@@ -19,6 +19,7 @@ tasks.named('processResources') {
     from(new File(upstream, 'aci/common/src/main/resources/aci.accesswidener'))
     from(new File(upstream, 'LICENSE')) { rename { 'LICENSE-AdvancedLootInfo' } }
 }
+tasks.named('jar') { archiveClassifier = 'thin' }
 tasks.named('shadowJar') {
     archiveBaseName = 'LootProxyAccess'
     archiveClassifier = ''

@@ -10,12 +10,11 @@ repositories {
 }
 java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 def upstream = file(findProperty('upstreamDir') ?: '../upstream')
-def commonJars = files(['aci', 'ali'].collect { module ->
-    fileTree(new File(upstream, module + '/common/build/libs')) {
-        include '*.jar'
-        exclude '*sources*', '*javadoc*', '*test*'
-    }.singleFile
-})
+def commonJars = files(
+    new File(upstream, 'aci/common/build/libs/AdvancedCoreInfo-common-26.3-1.7.0.jar'),
+    new File(upstream, 'ali/common/build/libs/AdvancedLootInfo-common-26.3-2.7.0.jar')
+)
+commonJars.each { if (!it.isFile()) throw new GradleException("Missing upstream artifact: ${it}") }
 dependencies {
     paperweight.paperDevBundle('26.3.build.272-stable')
     compileOnly commonJars

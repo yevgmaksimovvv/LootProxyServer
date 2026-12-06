@@ -1,26 +1,23 @@
-# Loot synchronization protocol v1
+# ALI transport
 
-The server snapshots the active loot-table registry using Minecraft's registry-aware JSON codec. The client receives the snapshot and builds an entity loot index for JEI. It does not execute loot functions or simulate drops.
-
-## Channels
+LootProxyServer uses the upstream Advanced Loot Info 2.7.0 protocol without adding a client-side protocol or recipe category. The server builds the ALI tooltip, loot and trade data from the live registry; the original ALI client decodes it.
 
 | Channel | Direction | Payload |
 | --- | --- | --- |
-| `lootproxy:request_v1` | Client to server | Empty |
-| `lootproxy:chunk_v1` | Server to client | Frame count (4 bytes), frame index (4 bytes), compressed data |
+| `ali:request_loot_data` | Client → server | Empty |
+| `ali:loot_table_start` | Server → client | Chunk count (int) |
+| `ali:loot_data_chunk` | Server → client | Chunk index (int), length-prefixed byte array |
+| `ali:loot_table_done` | Server → client | Empty |
 
-Integers use big-endian byte order. The frame index starts at zero. The data is a gzip-compressed UTF-8 JSON object, keyed by namespaced loot-table identifiers. Each value is the registry-encoded loot table. Every non-final frame carries exactly 24 KiB of compressed data.
+Payloads are encoded with the corresponding upstream stream codecs. Compressed bytes are resegmented to fit Paper's plugin-message size limit without changing their order or content.
 
 | Limit | Value |
 | --- | --- |
-| Frame data | 24 KiB |
-| Compressed snapshot | 4 MiB |
-| Decompressed snapshot | 32 MiB |
-| Minimum request interval per player | 10 seconds |
-| Frames sent per server tick (global) | 4 |
+| Chunk data | 24 KiB |
+| Compressed snapshot | 16 MiB |
+| Request interval | 10 seconds per player |
+| Transfer budget | 4 frames per server tick, shared across clients |
 
-The client rejects out-of-order, duplicate, malformed and oversized frames. The server refreshes its cached snapshot on resource reload; connected clients obtain the new snapshot after reconnecting. The client clears visible loot entries on disconnect.
+The snapshot is built on startup and after resource reload. Requests use a round-robin queue; disconnects remove pending transfers. A failed rebuild discards the snapshot and pending transfers. Existing clients reconnect after a successful reload. Large snapshots or many simultaneous clients may exceed the upstream client's request timeout.
 
-## Validation
-
-The CI smoke test starts a loopback-only Paper server with a datapack overriding the zombie loot table, then launches a Fabric client with JEI. The test queries JEI's recipe index to verify that the replacement drop is present and the vanilla drop is absent. Shared unit tests cover framing, nested references and cycles.
+The startup agent applies the pinned ALI/ACI access wideners before Minecraft defines its classes. Only the server-side plugin is installed in Paper's plugins directory.

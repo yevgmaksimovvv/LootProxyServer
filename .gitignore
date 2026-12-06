@@ -3,3 +3,8 @@
 **/run/
 .idea/
 *.iml
+/upstream/
+/dist/
+/paper-smoke.log
+/fabric-smoke.log
+__pycache__/

@@ -3,7 +3,7 @@ plugins {
     id 'io.papermc.paperweight.userdev' version '2.0.0-beta.23'
 }
 group = 'io.github.yevgmaksimovvv'
-version = '0.2.0-dev'
+version = providers.gradleProperty('releaseVersion').get()
 repositories {
     mavenCentral()
     maven { url = 'https://repo.papermc.io/repository/maven-public/' }
@@ -20,7 +20,14 @@ dependencies {
     paperweight.paperDevBundle('26.3.build.272-stable')
     compileOnly commonOutputs
     compileOnly 'org.jetbrains:annotations:26.0.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
+tasks.named('processResources') {
+    inputs.property('version', project.version)
+    filesMatching('plugin.yml') { expand(version: project.version) }
+}
+tasks.named('test') { useJUnitPlatform() }
 tasks.named('jar') {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from commonOutputs

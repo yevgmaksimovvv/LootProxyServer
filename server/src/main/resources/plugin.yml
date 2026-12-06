@@ -1,7 +1,0 @@
-name: LootProxyServer
-version: '0.1.0'
-main: io.github.yevgmaksimovvv.lootproxy.server.LootProxyPlugin
-api-version: '26.2'
-description: Read-only loot table synchronization for Fabric JEI clients.
-author: YevgMaksimov
-website: https://github.com/yevgmaksimovvv/LootProxyServer

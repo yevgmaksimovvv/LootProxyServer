@@ -1,0 +1,7 @@
+The agent bundles and relocates these unmodified libraries:
+
+Fabric Access Widener 2.1.0 — Copyright (c) 2020 FabricMC, Apache License 2.0.
+https://github.com/FabricMC/access-widener
+
+ASM 9.10.1 — Copyright (c) 2000-2011 INRIA, France Telecom, BSD 3-Clause.
+https://asm.ow2.io/

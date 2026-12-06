@@ -24,7 +24,7 @@ agent = root / f"native/agent/build/libs/LootProxyAccess-{version}.jar"
 (server / "eula.txt").write_text("eula=true\n")
 (server / "server.properties").write_text("online-mode=false\nwhite-list=false\nenforce-whitelist=false\nserver-ip=127.0.0.1\nserver-port=25577\nview-distance=3\nsimulation-distance=3\nspawn-protection=0\nlevel-type=minecraft:flat\ninitial-enabled-packs=vanilla,file/lootproxy-smoke\n")
 # Prevent first-launch screens from intercepting the test connection.
-(client / "options.txt").write_text("onboardAccessibility:false\nskipMultiplayerWarning:true\nenableVsync:false\nmaxFps:30\nrenderDistance:3\nsimulationDistance:3\n")
+(client / "options.txt").write_text("onboardAccessibility:false\nskipMultiplayerWarning:true\nenableVsync:false\nmaxFps:30\nrenderDistance:3\nsimulationDistance:5\n")
 # Prove datapack overrides actually reach JEI, not just vanilla tables.
 pack = server / "world" / "datapacks" / "lootproxy-smoke"
 (pack / "data/minecraft/loot_table/entities").mkdir(parents=True, exist_ok=True)
@@ -43,13 +43,21 @@ bonus.mkdir(parents=True, exist_ok=True)
 # Test alongside the recipe proxy used on Paper servers.
 plugins = server / "plugins"
 plugins.mkdir(exist_ok=True)
-req = urllib.request.Request("https://github.com/VanillaChan6571/JReiServerProxy/releases/download/26.3.1/jreiproxyserver-26.3.1.jar",
-    headers={"User-Agent":"LootProxyServer-CI/0.2"})
-with urllib.request.urlopen(req,timeout=60) as response:
-    proxy = response.read()
-if hashlib.sha256(proxy).hexdigest() !="09dfae4087d621c43fbd0e650731b7119f38e202dadd9857a1affd29f15b4361":
-    raise RuntimeError("JReiProxyServer checksum mismatch")
-(plugins/"jreiproxyserver-26.3.1.jar").write_bytes(proxy)
+def download_verified(url, destination, algorithm, expected):
+    request = urllib.request.Request(url, headers={"User-Agent": "LootProxyServer-CI"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        data = response.read()
+    if hashlib.new(algorithm, data).hexdigest() != expected:
+        raise RuntimeError(f"Checksum mismatch: {destination.name}")
+    destination.write_bytes(data)
+
+
+download_verified(
+    "https://github.com/VanillaChan6571/JReiServerProxy/releases/download/26.3.1/jreiproxyserver-26.3.1.jar",
+    plugins / "jreiproxyserver-26.3.1.jar",
+    "sha256",
+    "09dfae4087d621c43fbd0e650731b7119f38e202dadd9857a1affd29f15b4361",
+)
 mods = client / "mods"
 mods.mkdir(exist_ok=True)
 shutil.copy2(root / f"native/build/libs/LootProxyNative-{version}.jar", plugins)
@@ -60,12 +68,7 @@ for name, url, expected in [
     ("jei-26.3-fabric-31.24.0.132.jar", "https://cdn.modrinth.com/data/u6dRKJwZ/versions/s5IfQyC6/jei-26.3-fabric-31.24.0.132.jar", "5b23d4d79c29dff1f70bde3d3c71f1adcd9899c7cc5403446ad4af727f17372f3522eb4ee24c475d988a620bd393b8daba32a4d744bcc5522b13be705207f856"),
     ("mezz_config-26.3-fabric-0.7.1.jar", "https://cdn.modrinth.com/data/7tEfOcA7/versions/26GXFp06/mezz_config-26.3-fabric-0.7.1.jar", "3edb3239ece519c6de657d14faa17838afbe37f85cfe1d9b505f5519257794d929d18e54071e993efff26ac68ed98a6b05037db73f2c0d3da8f018733c3ebb6d"),
 ]:
-    req=urllib.request.Request(url,headers={"User-Agent":"LootProxyServer-CI/0.2"})
-    with urllib.request.urlopen(req,timeout=60) as response:
-        data=response.read()
-    if hashlib.sha512(data).hexdigest() != expected:
-        raise RuntimeError(f"Checksum mismatch: {name}")
-    (mods/name).write_bytes(data)
+    download_verified(url, mods / name, "sha512", expected)
 
 procs=[]
 def launch(name,cmd,env=None):

@@ -394,13 +394,16 @@ def report():
 try:
     paper = download_paper()
     digest = extra_fixture()
-    save("environment.json", {"candidate": output(["git", "rev-parse", "HEAD"]).strip(),
+    save("environment.json", {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or output(["git", "rev-parse", "HEAD"]).strip(),
+        "checkout": output(["git", "rev-parse", "HEAD"]).strip(),
         "upstream": output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
         "java": output(["java", "-version"]), "gradle": output(["gradle", "--version"]),
         "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
         "java_flags": JAVA_FLAGS, "client_heap": "512m/2g", "extra_tables": EXTRA_TABLES,
         "fixture_sha256": digest, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
-        "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132"})
+        "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
+        "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",
+        "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2})
     template = prepare_world()
     for i in range(TRIALS):
         # Counterbalance order to reduce systematic warm-cache bias.

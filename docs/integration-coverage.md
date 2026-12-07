@@ -18,6 +18,22 @@ Upstream ALI/ACI is pinned to [c8818b43](https://github.com/yanny7/AdvancedLootI
 - ALI encodes item count expressions and a predicate flag; it does not transmit the raw condition/function lists on decoded item nodes. The count check uses the upstream expression's bounds. A predicate flag does not verify evaluation for every tool, enchantment or world state.
 - ALI registers vanilla professions and wandering trader sets, resolving trade sets through the live registry. This fixture covers a replacement of an existing registry offer, not arbitrary plugin-modified merchant inventories, price adjustments, or random offer selection.
 - Entry chance is ALI's displayed entry probability, not an observed drop frequency; rolls, conditional chance branches, luck, and every vanilla table are not exhaustively tested.
-- This is representative coverage, not exhaustive parity. Reloads, concurrent clients, other Minecraft versions, external maps, and arbitrary plugin rewards are outside this fixture.
+- This is representative coverage, not exhaustive parity. Concurrent network clients, other Minecraft versions, external maps, and arbitrary plugin rewards are outside this fixture.
+
+## Lifecycle and failure recovery
+
+The fixture uses the same Paper server and original ALI client process throughout. Each connection waits for its own JEI assertions and disconnect completion before the next phase.
+
+| Phase | Expected result |
+| --- | --- |
+| Initial | All parity assertions above. |
+| Reconnect | All initial assertions again against the same snapshot. |
+| Reload | A real resource reload changes the zombie's weighted drop to emerald at 25%; nether star is absent from both tree and index. Nested diamond and all other parity assertions are retained. |
+| Failed rebuild | A test-only Paper plugin seeds an actual pending queue entry and invokes the bridge rebuild with the existing access-failure property set, on the same server tick. The old snapshot is empty and no pending frame is sent. The original client reconnects, exhausts its three ALI requests without receiving data and has no ALI recipes in JEI. |
+| Recovery | Clear the injected failure, perform another real resource reload and reconnect; verify the changed zombie and all unaffected assertions again. |
+
+The failure injection uses reflection against the existing private rebuild/queue boundary to make pending-transfer cleanup deterministic; it is not a malformed datapack or real access-agent crash. The fixture JAR is separate from all release artifacts. Successful reload and recovery exercise the actual Paper reload event; the failed rebuild exercises the actual rebuild method directly.
+
+Focused queue tests exercise shared frame budget, exact cooldown boundary, accepted retry, generation isolation, disconnect cleanup, failed sends and clearing pending transfers. Interruption mid-stream, network send failure and concurrent clients are not forced over the real transport. The upstream client has three 30-second request attempts; the integration waits for actual completion rather than treating elapsed time as success.
 
 The CI build and integration job is the source of execution results.

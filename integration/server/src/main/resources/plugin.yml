@@ -2,4 +2,4 @@ name: LootProxySmokeFixture
 version: '1.0'
 main: io.github.yevgmaksimovvv.lootproxy.test.SmokeFixture
 api-version: '26.2'
-depend: [LootProxyNative]
+softdepend: [LootProxyNative]

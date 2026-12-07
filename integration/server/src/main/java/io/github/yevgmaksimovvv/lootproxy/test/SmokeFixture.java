@@ -15,8 +15,17 @@ public final class SmokeFixture extends JavaPlugin {
     private static final Path COMMAND = Path.of("lootproxy-command.txt");
     private static final String FAILED = "lootproxy.ali.access.failed";
 
+    private PerformanceProbe performance;
+
     @Override public void onEnable() {
+        if (Boolean.getBoolean("lootproxy.benchmark")) {
+            performance = new PerformanceProbe(this);
+        }
         getServer().getScheduler().runTaskTimer(this, this::poll, 1, 1);
+    }
+
+    @Override public void onDisable() {
+        if (performance != null) performance.close();
     }
 
     private void poll() {

@@ -40,6 +40,16 @@ jobs:
         run: python3 scripts/smoke.py
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
+      - name: Isolated performance benchmark
+        run: python3 scripts/performance.py
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-evidence
+          path: performance-results/
+          if-no-files-found: warn
       - name: Package tested files
         run: |
           set -euo pipefail

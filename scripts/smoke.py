@@ -166,58 +166,59 @@ def disconnect(phase):
     wait(c, cl, [rf"SMOKE: disconnected after assertions \[{phase}\]"], 60, offset)
 
 
-try:
-    subprocess.run(["gradle", "-p", "native", "smokeFixtureJar", "--no-daemon", "--console=plain"],
-                   cwd=root, check=True, timeout=300)
-    shutil.copy2(root / "native/build/smoke-fixture/LootProxySmokeFixture.jar", plugins)
-    s,sl=launch("paper-smoke",["gradle","-p","integration/server","runServer",f"-PagentJar={agent}","--no-daemon","--console=plain"])
-    wait(s,sl,[r"Native ALI snapshot ready",r"Enabling JReiProxyServer",r"Done \("],300)
-    env=os.environ.copy()
-    # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
-    # Mesa lavapipe also provides a software Vulkan fallback.
-    env.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEO_FORCE_EGL="1",
-               LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe", ALSOFT_DRIVERS="null")
-    drivers=sorted(pathlib.Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
-    if drivers:
-        env["VK_DRIVER_FILES"]=str(drivers[0])
-    c,cl=launch("fabric-smoke",["xvfb-run","-a","-s",
-        "-screen 0 1280x720x24 +extension GLX +render -noreset",
-        "gradle","-p","integration/client","runClient","--no-daemon","--console=plain"],env=env)
-    wait(c,cl,[r"SMOKE: initialized explicit client driver"],240)
-    client_phase("initial")
-    disconnect("initial")
-    client_phase("reconnect")
-    disconnect("reconnect")
+if __name__ == "__main__":
+    try:
+        subprocess.run(["gradle", "-p", "native", "smokeFixtureJar", "--no-daemon", "--console=plain"],
+                       cwd=root, check=True, timeout=300)
+        shutil.copy2(root / "native/build/smoke-fixture/LootProxySmokeFixture.jar", plugins)
+        s,sl=launch("paper-smoke",["gradle","-p","integration/server","runServer",f"-PagentJar={agent}","--no-daemon","--console=plain"])
+        wait(s,sl,[r"Native ALI snapshot ready",r"Enabling JReiProxyServer",r"Done \("],300)
+        env=os.environ.copy()
+        # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
+        # Mesa lavapipe also provides a software Vulkan fallback.
+        env.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEO_FORCE_EGL="1",
+                   LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe", ALSOFT_DRIVERS="null")
+        drivers=sorted(pathlib.Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
+        if drivers:
+            env["VK_DRIVER_FILES"]=str(drivers[0])
+        c,cl=launch("fabric-smoke",["xvfb-run","-a","-s",
+            "-screen 0 1280x720x24 +extension GLX +render -noreset",
+            "gradle","-p","integration/client","runClient","--no-daemon","--console=plain"],env=env)
+        wait(c,cl,[r"SMOKE: initialized explicit client driver"],240)
+        client_phase("initial")
+        disconnect("initial")
+        client_phase("reconnect")
+        disconnect("reconnect")
 
-    # Change only the weighted zombie drop; retain the nested diamond and all other fixtures.
-    zombie_path = pack / "data/minecraft/loot_table/entities/zombie.json"
-    zombie = json.loads(zombie_path.read_text())
-    zombie["pools"][0]["entries"][0]["name"] = "minecraft:emerald"
-    zombie_path.write_text(json.dumps(zombie))
-    server_command("reload", [r"Native ALI snapshot ready"])
-    client_phase("reload")
-    disconnect("reload")
+        # Change only the weighted zombie drop; retain the nested diamond and all other fixtures.
+        zombie_path = pack / "data/minecraft/loot_table/entities/zombie.json"
+        zombie = json.loads(zombie_path.read_text())
+        zombie["pools"][0]["entries"][0]["name"] = "minecraft:emerald"
+        zombie_path.write_text(json.dumps(zombie))
+        server_command("reload", [r"Native ALI snapshot ready"])
+        client_phase("reload")
+        disconnect("reload")
 
-    server_command("fail", [r"Native ALI snapshot unavailable",
-                            r"SMOKE FIXTURE: failed rebuild discarded snapshot and pending transfer"])
-    client_phase("unavailable", unavailable=True)
-    disconnect("unavailable")
-    server_command("recover", [r"Native ALI snapshot ready"])
-    client_phase("recovery")
-    print("PASS: initial sync, same-snapshot reconnect, reload, failed rebuild and recovery", flush=True)
-except BaseException:
-    for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):
-        if log.exists():
-            print(f"--- {log.name} (tail) ---",flush=True)
-            print(log.read_text(errors="replace")[-18000:],flush=True)
-    raise
-finally:
-    for p in reversed(procs):
-        if p.poll() is None:
-            try: os.killpg(p.pid,signal.SIGTERM)
-            except ProcessLookupError: pass
-    for p in procs:
-        try: p.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            try: os.killpg(p.pid,signal.SIGKILL)
-            except ProcessLookupError: pass
+        server_command("fail", [r"Native ALI snapshot unavailable",
+                                r"SMOKE FIXTURE: failed rebuild discarded snapshot and pending transfer"])
+        client_phase("unavailable", unavailable=True)
+        disconnect("unavailable")
+        server_command("recover", [r"Native ALI snapshot ready"])
+        client_phase("recovery")
+        print("PASS: initial sync, same-snapshot reconnect, reload, failed rebuild and recovery", flush=True)
+    except BaseException:
+        for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):
+            if log.exists():
+                print(f"--- {log.name} (tail) ---",flush=True)
+                print(log.read_text(errors="replace")[-18000:],flush=True)
+        raise
+    finally:
+        for p in reversed(procs):
+            if p.poll() is None:
+                try: os.killpg(p.pid,signal.SIGTERM)
+                except ProcessLookupError: pass
+        for p in procs:
+            try: p.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                try: os.killpg(p.pid,signal.SIGKILL)
+                except ProcessLookupError: pass

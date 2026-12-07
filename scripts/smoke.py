@@ -51,7 +51,7 @@ def write_data(path, data):
 def single_drop(path, context, item, count=1):
     entry = {"type": "minecraft:item", "name": item}
     if count != 1:
-        entry["functions"] = [{"function": "minecraft:set_count", "count": count}]
+        entry["modifier"] = {"type": "minecraft:set_count", "count": count}
     write_data("loot_table/" + path + ".json", {
         "type": context, "pools": [{"rolls": 1, "entries": [entry]}]
     })

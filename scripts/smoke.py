@@ -110,11 +110,11 @@ def wait(proc,log,patterns,seconds,offset=0):
     deadline=time.monotonic()+seconds
     while time.monotonic()<deadline:
         output=log.read_bytes()[offset:].decode(errors="replace")
+        if "SMOKE: disconnected before assertions passed" in output or "SMOKE FIXTURE FAILURE" in output:
+            raise RuntimeError(f"{log.name}: fixture failure before completion\n{output[-12000:]}")
         if all(re.search(p,output) for p in patterns):
             print(f"PASS: {log.name}: {patterns}",flush=True)
             return
-        if "SMOKE: disconnected before assertions passed" in output or "SMOKE FIXTURE FAILURE" in output:
-            raise RuntimeError(f"{log.name}: disconnected before assertions\n{output[-12000:]}")
         if "Failed to create backend OpenGL" in output and "Failed to create backend Vulkan" in output:
             raise RuntimeError(f"{log.name}: neither graphics backend initialized\n{output[-6000:]}")
         if proc.poll() is not None:
@@ -138,12 +138,23 @@ def client_phase(phase, unavailable=False):
     signal_file(client / "lootproxy-phase.txt", phase)
     wait(c, cl, [rf"SMOKE: joined isolated Paper \[{phase}\]"], 90, offset)
     if unavailable:
+        # JEI restarts on recipe updates. Each registration can block the render
+        # thread for three 30-second ALI requests, twice on this connection.
+        # Allow both cycles plus startup overhead, but require a real client tick
+        # with a completed, empty JEI runtime, not merely a timeout log.
         wait(c, cl, [r"\[ali\] Data not ready. Requesting data from server \(Attempt 1/3\)",
                      r"\[ali\] CRITICAL: Could not fetch data from server after 3 attempts",
-                     rf"NATIVE SMOKE PASS: ALI unavailable \[{phase}\]"], 150, offset)
+                     rf"NATIVE SMOKE PASS: ALI unavailable \[{phase}\]"], 240, offset)
         output = cl.read_bytes()[offset:].decode(errors="replace")
         if re.search(r"\[ali\] (Started receiving data|Adding loot information to JEI)", output):
             raise RuntimeError("Failed rebuild served ALI data to a new connection")
+        attempts = re.findall(
+            r"\[ali\] (?:Data not ready\. Requesting data from server \(Attempt ([123])/3\)"
+            r"|CRITICAL: Could not fetch data from server after 3 attempts)", output)
+        cycle = ["1", "2", "3", ""]
+        if not attempts or attempts != cycle * (len(attempts) // len(cycle)):
+            raise RuntimeError(f"Unexpected ALI request lifecycle: {attempts}")
+        print(f"PASS: {len(attempts) // len(cycle)} complete ALI retry cycles without data", flush=True)
     else:
         wait(c, cl, [r"\[ali\] Adding loot information to JEI",
                      rf"NATIVE SMOKE PASS: ALI JEI parity fixtures \[{phase}\]"], 120, offset)

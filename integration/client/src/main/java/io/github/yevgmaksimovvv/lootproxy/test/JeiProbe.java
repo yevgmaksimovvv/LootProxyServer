@@ -107,15 +107,15 @@ public final class JeiProbe implements IModPlugin {
     static boolean verifyUnavailable() {
         if (runtime == null) return false;
         // A newly initialized JEI runtime must not contain any ALI data after the failed request.
-        require(runtime.getRecipeManager().createRecipeLookup(ENTITY).get().findAny().isEmpty(),
+        require(runtime.getRecipeManager().createRecipeLookup(ENTITY).includeHidden().get().findAny().isEmpty(),
                 "Failed rebuild left entity loot in JEI");
-        require(runtime.getRecipeManager().createRecipeLookup(BLOCK).get().findAny().isEmpty(),
+        require(runtime.getRecipeManager().createRecipeLookup(BLOCK).includeHidden().get().findAny().isEmpty(),
                 "Failed rebuild left block loot in JEI");
-        require(runtime.getRecipeManager().createRecipeLookup(CHEST).get().findAny().isEmpty(),
+        require(runtime.getRecipeManager().createRecipeLookup(CHEST).includeHidden().get().findAny().isEmpty(),
                 "Failed rebuild left chest loot in JEI");
-        require(runtime.getRecipeManager().createRecipeLookup(FISHING).get().findAny().isEmpty(),
+        require(runtime.getRecipeManager().createRecipeLookup(FISHING).includeHidden().get().findAny().isEmpty(),
                 "Failed rebuild left fishing loot in JEI");
-        require(runtime.getRecipeManager().createRecipeLookup(TRADE).get().findAny().isEmpty(),
+        require(runtime.getRecipeManager().createRecipeLookup(TRADE).includeHidden().get().findAny().isEmpty(),
                 "Failed rebuild left trades in JEI");
         return true;
     }

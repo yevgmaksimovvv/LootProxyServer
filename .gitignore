@@ -8,3 +8,7 @@
 /paper-smoke.log
 /fabric-smoke.log
 __pycache__/
+
+/performance-work/
+/performance-results/
+/integration/perf-*/

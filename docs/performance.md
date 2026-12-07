@@ -1,0 +1,32 @@
+# Performance baseline
+
+Run on an isolated Linux runner after building the pinned upstream and bridge and running the ordinary smoke test:
+
+```sh
+python3 scripts/smoke.py
+python3 scripts/performance.py
+```
+
+The CI job uploads `performance-evidence` with the exact checkout SHA, software/runner metadata, paired trial measurements, tick and RSS samples, server and client logs, and a generated report. The regular integration and distribution tests remain required.
+
+## Method
+
+The performance fixture extends the existing registry fixture with 1,536 chest tables, each with sixteen seeded, weighted item entries and counts. The same saved flat world is cloned for three alternating pairs of Paper build 272 trials; the baseline omits the bridge and Java agent only. Both run the same measurement fixture and recipe proxy, with JDK 25 and 1–3 GiB heap. The benchmark measures startup to the Paper load event and first tick, resource reload to the reload event and first tick, and the bridge's own logged snapshot build time and compressed bytes/chunks. Resource reload event time includes command polling and the vanilla reload, but excludes the subsequent bridge rebuild. No production code is instrumented.
+
+Paper tick-end events record raw tick duration, timestamp, tick number and used Java heap. Linux samples RSS and high-water RSS every 200 ms. Reported heap is used heap (not live retained objects after forced GC); RSS includes native memory. Steady state is sampled for 15 seconds after a five-second warmup. Report nearest-rank p95/p99, median, maximum and observed tick rate. The final enabled trial also records idle ticks with two connected clients, then one and two simultaneous explicit ALI requests from original Fabric clients after cooldown. Both clients must first pass the full JEI parity probe; the explicit requests use the upstream network sender, original receiver and decoder, compare complete compressed data hashes, and validate known decoded entries. Queue depth is observed at tick end to establish actual overlap. The explicit test driver mirrors the upstream 30-second/three-attempt policy; it is not an independent JEI registration benchmark.
+
+## Deterministic transfer envelope
+
+`TransferCapacityTest` uses the real queue and shared logical frame list, plus an actual 16 MiB splitter boundary case. At ideal 20 TPS, each tick can send four frames total. For compressed bytes B and C simultaneous clients, the lower bound is ceil(C × (ceil(B / 24576) + 2) / 4) ticks, divided by TPS.
+
+| Compressed size | Frames | 1 client | 5 clients | 10 clients |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MiB | 45 | 0.60 s | 2.85 s | 5.65 s |
+| 8 MiB | 344 | 4.30 s | 21.50 s | 43.00 s |
+| 16 MiB | 685 | 8.60 s | 42.85 s | 85.65 s |
+
+These are simulated ideal bounds, not network throughput measurements. At 16 MiB, five simultaneous clients each receive only 480 frames before the 30-second retry deadline, and synchronized retries restart their streams. Three attempts do not guarantee eventual success. At 20 TPS, two near-limit clients have an ideal 17.15-second lower bound; three require 25.70 seconds, leaving little margin. Lower TPS, connection setup, decode latency and competing requests reduce that envelope. Do not equate the 16 MiB safety limit with a supported concurrent capacity.
+
+## Interpretation
+
+Use the generated paired-trial report for measured variability and the network JSON for the actual tested envelope. CI hardware, software rendering, loopback transport, idle flat world, finite fixture complexity, and short sampling windows limit generalization. No wall-clock performance threshold is asserted. An overlapping-request or integrity failure is reported rather than silently relaxing the test. Before changing the sender, investigate whether real snapshots approach the timeout envelope; consider a separately reviewed scheduling or retry strategy only if measured workload justifies it.

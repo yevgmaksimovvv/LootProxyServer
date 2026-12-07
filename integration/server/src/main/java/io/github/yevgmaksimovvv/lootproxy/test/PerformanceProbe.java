@@ -16,6 +16,7 @@ import java.nio.file.Path;
 final class PerformanceProbe implements Listener, AutoCloseable {
     private final JavaPlugin plugin;
     private final BufferedWriter ticks;
+    private java.util.Map<?, ?> activeTransfers;
 
     PerformanceProbe(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -31,6 +32,19 @@ final class PerformanceProbe implements Listener, AutoCloseable {
     }
 
     @EventHandler public void startup(ServerLoadEvent event) {
+        var bridge = plugin.getServer().getPluginManager().getPlugin("LootProxyNative");
+        if (bridge != null) {
+            try {
+                var field = bridge.getClass().getDeclaredField("transfers");
+                field.setAccessible(true);
+                var queue = field.get(bridge);
+                field = queue.getClass().getDeclaredField("transfers");
+                field.setAccessible(true);
+                activeTransfers = (java.util.Map<?, ?>) field.get(queue);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }
         plugin.getLogger().info("PERF STARTUP " + System.currentTimeMillis() + " "
                 + plugin.getServer().getVersion());
     }
@@ -43,7 +57,8 @@ final class PerformanceProbe implements Listener, AutoCloseable {
         try {
             Runtime runtime = Runtime.getRuntime();
             ticks.write(System.currentTimeMillis() + "\t" + event.getTickNumber() + "\t"
-                    + event.getTickDuration() + "\t" + (runtime.totalMemory() - runtime.freeMemory()) + "\n");
+                    + event.getTickDuration() + "\t" + (runtime.totalMemory() - runtime.freeMemory()) + "\t"
+                    + (activeTransfers == null ? 0 : activeTransfers.size()) + "\n");
             if (event.getTickNumber() % 20 == 0) ticks.flush();
         } catch (IOException e) {
             throw new UncheckedIOException(e);

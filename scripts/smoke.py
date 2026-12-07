@@ -11,8 +11,9 @@ import json
 import shutil
 
 root = pathlib.Path(__file__).resolve().parent.parent
-server = root / "integration" / "server" / "run"
-client = root / "integration" / "client" / "run"
+fixture_root = os.environ.get("LOOTPROXY_FIXTURE_ROOT")
+server = pathlib.Path(fixture_root) / "server" if fixture_root else root / "integration" / "server" / "run"
+client = pathlib.Path(fixture_root) / "client" if fixture_root else root / "integration" / "client" / "run"
 # Both run directories belong exclusively to this integration fixture.
 for run in (server, client):
     if run.exists():

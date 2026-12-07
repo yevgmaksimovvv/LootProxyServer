@@ -18,3 +18,10 @@ dependencies {
                       '../../upstream/ali/fabric/build/libs/AdvancedLootInfo-fabric-26.3-2.7.0.jar')
 }
 java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+
+if (providers.gradleProperty('benchmarkUsername').isPresent()) {
+    loom.runs.named('client') {
+        programArguments.addAll('--username', providers.gradleProperty('benchmarkUsername').get())
+    }
+    tasks.named('runClient') { minHeapSize = '512m'; maxHeapSize = '2g' }
+}

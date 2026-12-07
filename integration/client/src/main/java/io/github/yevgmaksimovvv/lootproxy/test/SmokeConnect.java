@@ -20,6 +20,7 @@ public final class SmokeConnect implements ClientModInitializer {
     private String phase = "";
     private boolean joined, passed;
     private int ticks;
+    private final PerformanceClient performance = new PerformanceClient();
 
     @Override public void onInitializeClient() {
         LOG.info("SMOKE: initialized explicit client driver");
@@ -51,6 +52,7 @@ public final class SmokeConnect implements ClientModInitializer {
                             new ServerData("LootProxy CI", address, ServerData.Type.OTHER), false, null);
                 }
             }
+            if (joined && passed) performance.tick(client);
             if (joined && !passed) {
                 if ("unavailable".equals(phase)) {
                     if (JeiProbe.verifyUnavailable()) {

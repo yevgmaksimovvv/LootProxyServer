@@ -1,0 +1,425 @@
+"""Isolated paired Paper benchmark. Run after the ordinary smoke test on Linux CI."""
+import hashlib
+import json
+import math
+import os
+import pathlib
+import random
+import re
+import shutil
+import signal
+import statistics
+import subprocess
+import threading
+import time
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+OUT = ROOT / "performance-results"
+WORK = ROOT / "performance-work"
+OUT.mkdir(exist_ok=True)
+if WORK.exists():
+    shutil.rmtree(WORK)
+WORK.mkdir()
+os.environ["LOOTPROXY_FIXTURE_ROOT"] = str(WORK / "fixture")
+import smoke  # Generates the existing datapack and downloads verified client mods, without launching.
+
+JAVA_FLAGS = ["-Xms1g", "-Xmx3g", "-Dlootproxy.benchmark=true", "-Ddisable.watchdog=true"]
+TRIALS = 3
+STEADY_SECONDS = 15
+EXTRA_TABLES = 1536
+SEED = 10
+SNAPSHOT = r"Native ALI snapshot ready: (\d+) compressed bytes, (\d+) chunks, (\d+) ms"
+COMPLETE = r"PERF COMPLETE (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) (\d+)"
+children = []
+results = []
+network = {}
+
+
+def now():
+    return time.time_ns() // 1_000_000
+
+
+def save(name, value):
+    (OUT / name).write_text(json.dumps(value, indent=2) + "\n")
+
+
+def output(cmd):
+    return subprocess.check_output(cmd, cwd=ROOT, text=True, stderr=subprocess.STDOUT, timeout=60)
+
+
+def download_paper():
+    url = "https://fill.papermc.io/v3/projects/paper/versions/26.3/builds/272"
+    req = urllib.request.Request(url, headers={"User-Agent": "LootProxyServer-CI (https://github.com/yevgmaksimovvv/LootProxyServer)"})
+    with urllib.request.urlopen(req, timeout=60) as response:
+        metadata = json.load(response)
+    download = metadata["downloads"]["server:default"]
+    path = WORK / "paper.jar"
+    smoke.download_verified(download["url"], path, "sha256", download["checksums"]["sha256"])
+    save("paper-build.json", metadata)
+    return path
+
+
+def extra_fixture():
+    rng = random.Random(SEED)
+    directory = smoke.pack / "data/lootproxy_perf/loot_table/chests"
+    directory.mkdir(parents=True)
+    items = ["diamond", "emerald", "iron_ingot", "gold_ingot", "amethyst_shard",
+             "echo_shard", "nether_star", "prismarine_shard", "bone", "bread",
+             "coal", "lapis_lazuli", "quartz", "copper_ingot", "redstone", "apple"]
+    for i in range(EXTRA_TABLES):
+        suffix = "".join(chr(97 + (i // 26**power) % 26) for power in (3, 2, 1, 0))
+        entries = [{"type": "minecraft:item", "name": "minecraft:" + item,
+                    "weight": rng.randrange(1, 1000),
+                    "modifier": {"type": "minecraft:set_count", "count": rng.randrange(1, 65)}}
+                   for item in rng.sample(items, len(items))]
+        table = {"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": entries}]}
+        (directory / ("perf_" + suffix + ".json")).write_text(json.dumps(table))
+    digest = hashlib.sha256()
+    for path in sorted(smoke.pack.rglob("*")):
+        if path.is_file():
+            digest.update(str(path.relative_to(smoke.pack)).encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def launch(cmd, cwd, log, env=None):
+    with log.open("wb") as stream:
+        process = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=stream,
+                                   stderr=subprocess.STDOUT, start_new_session=True, env=env)
+    children.append(process)
+    return process
+
+
+def await_log(process, log, pattern, seconds=120, offset=0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        data = log.read_bytes()[offset:].decode(errors="replace")
+        if "SMOKE FIXTURE FAILURE" in data or "disconnected before assertions passed" in data:
+            raise RuntimeError(f"Fixture failed: {log}\n{data[-5000:]}")
+        match = re.search(pattern, data)
+        if match:
+            return match
+        if process.poll() is not None:
+            raise RuntimeError(f"Process exited {process.returncode}: {log}\n{data[-5000:]}")
+        time.sleep(0.1)
+    raise RuntimeError(f"Missing {pattern} in {log}\n{data[-5000:]}")
+
+
+def stop(process, server=False):
+    if process.poll() is None:
+        if server:
+            process.stdin.write(b"stop\n")
+            process.stdin.flush()
+        else:
+            os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=45 if server else 15)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=10)
+            raise RuntimeError("Process failed to stop cleanly")
+    if server and process.returncode:
+        raise RuntimeError(f"Paper exited {process.returncode}")
+
+
+def monitor_rss(process, destination, stop_event):
+    with destination.open("w") as stream:
+        while not stop_event.is_set():
+            try:
+                status = pathlib.Path(f"/proc/{process.pid}/status").read_text()
+            except FileNotFoundError:
+                return
+            rss = re.search(r"^VmRSS:\s+(\d+)", status, re.M)
+            hwm = re.search(r"^VmHWM:\s+(\d+)", status, re.M)
+            if rss and hwm:
+                stream.write(f"{now()}\t{rss[1]}\t{hwm[1]}\n")
+                stream.flush()
+            stop_event.wait(0.2)
+
+
+def distribution(values):
+    if not values:
+        raise RuntimeError("Empty measurement window")
+    ordered = sorted(values)
+    return {"n": len(values), "median": statistics.median(values),
+            "p95": ordered[math.ceil(0.95 * len(values)) - 1],
+            "p99": ordered[math.ceil(0.99 * len(values)) - 1], "max": ordered[-1]}
+
+
+def window(ticks, rss, start, end):
+    selected = [r for r in ticks if start <= r[0] <= end]
+    memory = [r for r in rss if start <= r[0] <= end]
+    if not selected:
+        raise RuntimeError(f"No ticks in window {start}..{end}")
+    return {"mspt": distribution([r[2] for r in selected]),
+            "observed_tps": ((selected[-1][1] - selected[0][1]) * 1000 / max(1, selected[-1][0] - selected[0][0])) if len(selected) > 1 else None,
+            "heap_used_bytes": distribution([r[3] for r in selected]),
+            "rss_kib": distribution([r[1] for r in memory]) if memory else None,
+            "max_active_transfers": max(r[4] for r in selected)}
+
+
+def read_ticks(path):
+    return [(int(a), int(b), float(c), int(d), int(e))
+            for a, b, c, d, e in (line.split("\t") for line in path.read_text().splitlines())]
+
+
+def wait_ready(process, log, enabled):
+    startup = await_log(process, log, r"PERF STARTUP (\d+) ([^\n]+)", 240)
+    await_log(process, log, r"Done \(", 120)
+    snapshot = await_log(process, log, SNAPSHOT, 120) if enabled else None
+    # Require at least one post-startup tick recorded by the server.
+    ready = int(await_log(process, log, r"PERF SNAPSHOT_READY (\d+)", 120)[1]) if enabled else None
+    return int(startup[1]), startup[2], list(map(int, snapshot.groups())) if snapshot else None, ready
+
+
+def start_server(directory, label, enabled):
+    log = OUT / (label + ".log")
+    flags = JAVA_FLAGS + (["-javaagent:" + str(smoke.agent)] if enabled else [])
+    process_start = now()
+    proc = launch(["java", *flags, "-jar", str(paper), "--nogui"], directory, log)
+    return proc, log, process_start
+
+
+def prepare_world():
+    # Warm Paper's launcher, create the flat world once, then use an identical on-disk clone.
+    directory = smoke.server
+    bridge = directory / "plugins" / f"LootProxyNative-{smoke.version}.jar"
+    bridge.unlink()
+    shutil.copy2(ROOT / "native/build/smoke-fixture/LootProxySmokeFixture.jar", directory / "plugins")
+    with (directory / "server.properties").open("a") as stream:
+        stream.write("level-seed=10\n")
+    proc, log, _ = start_server(directory, "warmup", False)
+    wait_ready(proc, log, False)
+    time.sleep(3)
+    stop(proc, server=True)
+    (directory / "performance-ticks.tsv").unlink()
+    return directory
+
+
+def client_project(name):
+    # Independent game directories, Gradle project caches, and unique offline usernames.
+    source = ROOT / "integration/client"
+    target = ROOT / "integration" / ("perf-" + name)
+    if target.exists():
+        shutil.rmtree(target)
+    target.mkdir()
+    for entry in ("src", "build.gradle", "settings.gradle"):
+        path = source / entry
+        if path.is_dir():
+            shutil.copytree(path, target / entry)
+        else:
+            shutil.copy2(path, target / entry)
+    shutil.copytree(smoke.client, target / "run")
+    return target
+
+
+def client_start(project, name):
+    env = os.environ.copy()
+    env.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEO_FORCE_EGL="1", LIBGL_ALWAYS_SOFTWARE="1",
+               GALLIUM_DRIVER="llvmpipe", ALSOFT_DRIVERS="null")
+    drivers = sorted(pathlib.Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
+    if drivers:
+        env["VK_DRIVER_FILES"] = str(drivers[0])
+    log = OUT / (name + ".log")
+    proc = launch(["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 +extension GLX +render -noreset",
+                   "gradle", "-p", str(project), "runClient", "-PbenchmarkUsername=" + name,
+                   "--no-daemon", "--console=plain"], ROOT, log, env)
+    await_log(proc, log, r"SMOKE: initialized explicit client driver", 240)
+    smoke.signal_file(project / "run/lootproxy-phase.txt", "initial")
+    await_log(proc, log, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180)
+    return proc, log, project
+
+
+def transfers(clients, label, server_log):
+    # All clients are already logged in and verified through JEI. Synchronize an additional
+    # original ALI request after the server's 10-second cooldown has expired.
+    time.sleep(12)
+    start = now() + 2500
+    offsets = [log.stat().st_size for _, log, _ in clients]
+    server_offset = server_log.stat().st_size
+    for _, _, project in clients:
+        smoke.signal_file(project / "run/performance-request.txt", str(start))
+    measurements = []
+    for (proc, log, project), offset in zip(clients, offsets):
+        match = await_log(proc, log, COMPLETE, 110, offset)
+        a, b, attempts, size, digest, entries = match.groups()
+        sends = re.findall(r"PERF SEND (\d+) (\d+)", log.read_bytes()[offset:].decode(errors="replace"))
+        measurements.append({"client": project.name, "first_send_ms": int(sends[0][0]),
+                             "last_send_ms": int(a), "complete_ms": int(b),
+                             "attempts": int(attempts), "bytes": int(size), "sha256": digest,
+                             "decoded_loot_entries": int(entries), "sends": sends,
+                             "completion_seconds": (int(b) - int(sends[0][0])) / 1000})
+    requests = re.findall(r"PERF REQUEST (\S+) (\d+)", server_log.read_bytes()[server_offset:].decode(errors="replace"))
+    if len(set(m["sha256"] for m in measurements)) != 1:
+        raise RuntimeError("Clients received different snapshots")
+    if len(set(name for name, _ in requests)) != len(clients):
+        raise RuntimeError(f"Missing real network requests: {requests}")
+    network[label] = {"clients": measurements, "server_requests": requests}
+    save("network.json", network)
+    return min(m["first_send_ms"] for m in measurements), max(m["complete_ms"] for m in measurements)
+
+
+def run_trial(template, label, enabled, with_clients=False):
+    directory = WORK / "trial"
+    if directory.exists():
+        shutil.rmtree(directory)
+    shutil.copytree(template, directory)
+    if enabled:
+        shutil.copy2(ROOT / f"native/build/libs/LootProxyNative-{smoke.version}.jar", directory / "plugins")
+    proc, log, started = start_server(directory, label, enabled)
+    event = threading.Event()
+    rss_path = OUT / (label + "-rss.tsv")
+    monitor = threading.Thread(target=monitor_rss, args=(proc, rss_path, event), daemon=True)
+    monitor.start()
+    clients = []
+    phases = {}
+    try:
+        startup, version, snapshot, ready = wait_ready(proc, log, enabled)
+        time.sleep(5)
+        phases["steady"] = (now(), now() + STEADY_SECONDS * 1000)
+        time.sleep(STEADY_SECONDS)
+        offset = log.stat().st_size
+        reload_start = now()
+        smoke.signal_file(directory / "lootproxy-command.txt", "reload")
+        reload_event = int(await_log(proc, log, r"PERF RELOAD (\d+)", 120, offset)[1])
+        reloaded = list(map(int, await_log(proc, log, SNAPSHOT, 120, offset).groups())) if enabled else None
+        reload_ready = int(await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 120, offset)[1]) if enabled else None
+        time.sleep(3)
+        # Explicit GC after the timed windows, identical for both configurations.
+        gc_log = subprocess.check_output(["jcmd", str(proc.pid), "GC.run"], text=True, timeout=30)
+        if "Command executed successfully" not in gc_log:
+            raise RuntimeError("Unable to measure post-GC heap: " + gc_log)
+        gc_start = now()
+        time.sleep(2)
+        gc_end = now()
+        if with_clients:
+            for name in ("PerfAlpha", "PerfBeta"):
+                clients.append(client_start(client_project(name), name))
+            phases["two_client_idle"] = (now(), now() + STEADY_SECONDS * 1000)
+            time.sleep(STEADY_SECONDS)
+            phases["single_transfer"] = transfers(clients[:1], "single", log)
+            phases["two_transfers"] = transfers(clients, "overlap", log)
+            time.sleep(2)
+        for client, _, _ in clients:
+            stop(client)
+        clients.clear()
+        stop(proc, server=True)
+    finally:
+        event.set()
+        monitor.join(timeout=3)
+        for client, _, _ in clients:
+            if client.poll() is None:
+                stop(client)
+        ticks_path = directory / "performance-ticks.tsv"
+        if ticks_path.exists():
+            shutil.copy2(ticks_path, OUT / (label + "-ticks.tsv"))
+    ticks = read_ticks(OUT / (label + "-ticks.tsv"))
+    rss = [list(map(int, line.split("\t"))) for line in rss_path.read_text().splitlines()]
+    first_tick = next(row[0] for row in ticks if row[0] >= startup)
+    reload_tick = next(row[0] for row in ticks if row[0] >= reload_event)
+    gc_heap = next(row[3] for row in ticks if gc_start <= row[0] <= gc_end)
+    gc_rss = next(row[1] for row in rss if gc_start <= row[0] <= gc_end)
+    metrics = {"trial": label, "enabled": enabled, "paper": version,
+               "startup_event_ms": startup - started, "startup_first_tick_ms": first_tick - started,
+               "startup_ready_ms": (ready or first_tick) - started,
+               "snapshot_startup_bytes_chunks_ms": snapshot, "reload_event_ms": reload_event - reload_start,
+               "reload_first_tick_ms": reload_tick - reload_start,
+               "reload_ready_ms": (reload_ready or reload_tick) - reload_start,
+               "post_gc_used_heap_bytes": gc_heap, "post_gc_rss_kib": gc_rss,
+               "sampled_peak_heap_bytes": max(r[3] for r in ticks),
+               "snapshot_reload_bytes_chunks_ms": reloaded,
+               "process_peak_rss_kib": max(r[2] for r in rss),
+               "windows": {name: window(ticks, rss, *bounds) for name, bounds in phases.items()}}
+    results.append(metrics)
+    save("trials.json", results)
+    print(json.dumps(metrics), flush=True)
+    if with_clients:
+        # Sampling at tick end directly witnesses two active queue entries, not just overlapping log times.
+        if metrics["windows"]["two_transfers"]["max_active_transfers"] < 2:
+            raise RuntimeError("Two real transfers did not overlap in the actual server queue")
+        if len({client["sha256"] for group in network.values() for client in group["clients"]}) != 1:
+            raise RuntimeError("Single and concurrent requests received different snapshots")
+        for group in network.values():
+            if any(client["bytes"] != reloaded[0] for client in group["clients"]):
+                raise RuntimeError("Received size differs from published snapshot")
+
+
+def report():
+    baseline = [r for r in results if not r["enabled"]]
+    enabled = [r for r in results if r["enabled"]]
+    lines = ["# Paper bridge performance", "", "Raw per-tick, RSS and client logs accompany trials.json and network.json.",
+             "", "| Metric | Baseline median [min, max] | Enabled median [min, max] |",
+             "| --- | ---: | ---: |"]
+    for label, fn in [
+        ("Startup to ready, ms", lambda r: r["startup_ready_ms"]),
+        ("Resource reload event, ms", lambda r: r["reload_event_ms"]),
+        ("Reload to ready, ms", lambda r: r["reload_ready_ms"]),
+        ("Steady median MSPT", lambda r: r["windows"]["steady"]["mspt"]["median"]),
+        ("Steady p95 MSPT", lambda r: r["windows"]["steady"]["mspt"]["p95"]),
+        ("Steady p99 MSPT", lambda r: r["windows"]["steady"]["mspt"]["p99"]),
+        ("Steady max MSPT", lambda r: r["windows"]["steady"]["mspt"]["max"]),
+        ("Steady TPS", lambda r: r["windows"]["steady"]["observed_tps"]),
+        ("Steady median heap bytes", lambda r: r["windows"]["steady"]["heap_used_bytes"]["median"]),
+        ("Steady median RSS KiB", lambda r: r["windows"]["steady"]["rss_kib"]["median"]),
+        ("Post-GC used heap bytes", lambda r: r["post_gc_used_heap_bytes"]),
+        ("Post-GC RSS KiB", lambda r: r["post_gc_rss_kib"]),
+    ]:
+        def fmt(group):
+            values = [fn(r) for r in group]
+            return f"{statistics.median(values):.2f} [{min(values):.2f}, {max(values):.2f}]"
+        lines.append(f"| {label} | {fmt(baseline)} | {fmt(enabled)} |")
+    for r in enabled:
+        lines.append(f"\n{r['trial']} snapshot startup / reload (bytes, chunks, ms): {r['snapshot_startup_bytes_chunks_ms']} / {r['snapshot_reload_bytes_chunks_ms']}")
+    final = next(r for r in enabled if "two_transfers" in r["windows"])
+    lines.append("\nTransfer phase metrics (single trial; no external load):")
+    for phase in ("two_client_idle", "single_transfer", "two_transfers"):
+        lines.append(f"\n- {phase}: {json.dumps(final['windows'][phase])}")
+    for group, values in network.items():
+        lines.append(f"\n{group}: " + ", ".join(f"{r['client']}: {r['completion_seconds']:.3f}s, {r['attempts']} attempt(s), {r['bytes']} bytes" for r in values["clients"]))
+    small = re.search(SNAPSHOT, (ROOT / "paper-smoke.log").read_text())
+    if small:
+        lines.append(f"\nOrdinary smoke fixture: {small[1]} bytes, {small[2]} chunks (different launch configuration; size comparison only).")
+    delta = statistics.median(r["reload_ready_ms"] for r in enabled) - statistics.median(r["reload_ready_ms"] for r in baseline)
+    lines.append(f"\nObserved median reload-to-ready difference: {delta:.0f} ms. Investigate snapshot rebuild on the tick thread if this overhead exceeds the deployment\'s reload budget. The network envelope is limited to the tested fixture and two original clients; larger simulations can exceed the upstream timeout.")
+    lines.append("\nSee docs/performance.md for methodology and limitations.")
+    (OUT / "report.md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines), flush=True)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as stream:
+            stream.write("\n".join(lines) + "\n")
+
+
+try:
+    paper = download_paper()
+    digest = extra_fixture()
+    save("environment.json", {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or output(["git", "rev-parse", "HEAD"]).strip(),
+        "checkout": output(["git", "rev-parse", "HEAD"]).strip(),
+        "upstream": output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
+        "java": output(["java", "-version"]), "gradle": output(["gradle", "--version"]),
+        "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
+        "java_flags": JAVA_FLAGS, "client_heap": "512m/2g", "extra_tables": EXTRA_TABLES,
+        "fixture_sha256": digest, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
+        "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
+        "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",
+        "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2})
+    template = prepare_world()
+    for i in range(TRIALS):
+        # Counterbalance order to reduce systematic warm-cache bias.
+        for enabled in ([False, True] if i % 2 == 0 else [True, False]):
+            run_trial(template, f"pair-{i+1}-{'enabled' if enabled else 'baseline'}",
+                      enabled, with_clients=(i == TRIALS - 1 and enabled))
+    report()
+finally:
+    for child in reversed(children):
+        if child.poll() is None:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait(timeout=10)
+    for name in ("PerfAlpha", "PerfBeta"):
+        directory = ROOT / "integration" / ("perf-" + name)
+        if directory.exists():
+            shutil.rmtree(directory)

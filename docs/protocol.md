@@ -18,6 +18,6 @@ Payloads are encoded with the corresponding upstream stream codecs. Compressed b
 | Request interval | 10 seconds per player |
 | Transfer budget | 4 frames per server tick, shared across clients |
 
-The snapshot is built on startup and after resource reload. Requests use a round-robin queue; disconnects remove pending transfers. A failed rebuild discards the snapshot and pending transfers. Existing clients reconnect after a successful reload. Large snapshots or many simultaneous clients may exceed the upstream client's request timeout.
+The snapshot is built on startup and after resource reload. Requests use a round-robin queue; disconnects remove pending transfers. An accepted repeated request restarts the stream with the latest snapshot; requests within the cooldown are ignored. A failed rebuild discards the snapshot and pending transfers. Existing clients reconnect after a successful reload. Large snapshots or many simultaneous clients may exceed the upstream client's request timeout.
 
 The startup agent applies the pinned ALI/ACI access wideners before Minecraft defines its classes. Only the server-side plugin is installed in Paper's plugins directory.

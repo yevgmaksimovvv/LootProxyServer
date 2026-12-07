@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0-rc.2
+
+- Restart a pending ALI transfer when the client retries after the request interval.
+- Cover timeout recovery, fair scheduling, disconnect cleanup and failed sends with unit tests.
+- Run PMD, CPD and SpotBugs in the build and verify release JAR contents and license texts.
+- Log total snapshot construction time.
+
 ## 0.2.0-rc.1
 
 - Use the original ALI/ACI engine and Fabric client instead of the legacy JSON protocol.

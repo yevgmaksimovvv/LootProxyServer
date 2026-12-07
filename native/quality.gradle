@@ -1,0 +1,12 @@
+apply plugin: 'pmd'
+apply plugin: 'com.github.spotbugs'
+
+pmd {
+    toolVersion = '7.30.0'
+    ruleSets = []
+    ruleSetFiles = files(rootProject.file('pmd.xml'))
+}
+spotbugs {
+    toolVersion = '4.10.2'
+}
+

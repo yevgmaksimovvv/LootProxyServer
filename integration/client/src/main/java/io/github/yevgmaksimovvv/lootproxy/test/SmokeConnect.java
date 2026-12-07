@@ -37,7 +37,7 @@ public final class SmokeConnect implements ClientModInitializer {
             }
             if (joined && !passed && JeiProbe.verify()) {
                 passed = true;
-                LOG.info("NATIVE SMOKE PASS: ALI JEI lookup and decoded 25% chance");
+                LOG.info("NATIVE SMOKE PASS: ALI JEI parity fixtures");
             }
         });
     }

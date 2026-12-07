@@ -52,7 +52,9 @@ class TransferCapacityTest {
     void nearLimitSplitPreservesBytesAndRejectsOneExtraByte() {
         int limit = 16 * 1024 * 1024;
         byte[] source = new byte[limit];
-        new java.util.Random(10).nextBytes(source);
+        for (int i = 0; i < source.length; i++) {
+            source[i] = (byte) (i ^ (i >>> 8) ^ (i >>> 16));
+        }
         var chunks = ChunkSplitter.split(List.of(source), 24 * 1024, limit);
         assertEquals(683, chunks.size());
         int offset = 0;

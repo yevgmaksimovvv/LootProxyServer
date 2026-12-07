@@ -64,7 +64,7 @@ gradle -p native build
 
 The build includes PMD, CPD and SpotBugs checks for project-owned Java code. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
 
-The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The integration fixture starts a loopback Paper server and a Fabric client with the original ALI/ACI mods; it verifies a weighted 25% drop, a nested guaranteed drop and removal of the vanilla drop from the JEI index.
+The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The integration fixture starts a loopback Paper server and a Fabric client with the original ALI/ACI mods; it checks representative vanilla and datapack loot and villager trades through the original JEI index, including weighted and nested drops, quantities and stale entries. See the [integration coverage matrix](docs/integration-coverage.md) for the exact cases and limitations.
 
 See [protocol](docs/protocol.md), [changelog](CHANGELOG.md) and [CI](.github/workflows/ci.yml). The 0.1.0 implementation remains available at [v0.1.0](https://github.com/yevgmaksimovvv/LootProxyServer/tree/v0.1.0).
 

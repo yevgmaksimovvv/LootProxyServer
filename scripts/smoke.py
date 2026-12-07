@@ -40,6 +40,34 @@ bonus.mkdir(parents=True, exist_ok=True)
 (bonus / "zombie_bonus.json").write_text(json.dumps({
     "pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]}]
 }))
+
+# Other registry categories use distinct outputs so a client-side vanilla fallback cannot pass.
+def write_data(path, data):
+    destination = pack / "data" / "minecraft" / path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(data))
+
+
+def single_drop(path, context, item, count=1):
+    entry = {"type": "minecraft:item", "name": item}
+    if count != 1:
+        entry["functions"] = [{"function": "minecraft:set_count", "count": count}]
+    write_data("loot_table/" + path + ".json", {
+        "type": context, "pools": [{"rolls": 1, "entries": [entry]}]
+    })
+
+
+single_drop("blocks/iron_ore", "minecraft:block", "minecraft:amethyst_shard", 3)
+single_drop("chests/buried_treasure", "minecraft:chest", "minecraft:echo_shard")
+single_drop("gameplay/fishing", "minecraft:fishing", "minecraft:prismarine_shard")
+# 26.3 resolves villager trades via the live trade_set / villager_trade registries.
+# Replace one existing level-2 farmer offer; leave level 1 and other offers intact.
+write_data("villager_trade/farmer/2/emerald_apple.json", {
+    "gives": {"id": "minecraft:amethyst_shard", "count": 4},
+    "max_uses": 16, "reputation_discount": 0.05,
+    "wants": {"id": "minecraft:emerald", "count": 2}, "xp": 5
+})
+
 # Test alongside the recipe proxy used on Paper servers.
 plugins = server / "plugins"
 plugins.mkdir(exist_ok=True)
@@ -110,8 +138,8 @@ try:
     wait(c,cl,[r"SMOKE: initialized explicit client driver"],240)
     wait(c,cl,[r"SMOKE: explicitly connecting to"],120)
     wait(c,cl,[r"SMOKE: joined isolated Paper"],90)
-    wait(c,cl,[r"Adding loot information to JEI",r"NATIVE SMOKE PASS: ALI JEI lookup and decoded 25% chance"],120)
-    print("PASS: live Paper datapack override reached the Fabric client and actual JEI recipe lookup",flush=True)
+    wait(c,cl,[r"Adding loot information to JEI",r"NATIVE SMOKE PASS: ALI JEI parity fixtures"],120)
+    print("PASS: vanilla and overridden registry entries verified through the original ALI client and JEI index",flush=True)
 except BaseException:
     for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):
         if log.exists():

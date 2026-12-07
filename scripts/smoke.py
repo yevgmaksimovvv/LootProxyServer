@@ -105,23 +105,71 @@ def launch(name,cmd,env=None):
         proc=subprocess.Popen(cmd,cwd=root,stdin=subprocess.PIPE,stdout=out,stderr=subprocess.STDOUT,start_new_session=True,env=env)
     procs.append(proc)
     return proc,log
-def wait(proc,log,patterns,seconds):
+def wait(proc,log,patterns,seconds,offset=0):
     print(f"Waiting for {log.name}: {patterns}",flush=True)
     deadline=time.monotonic()+seconds
     while time.monotonic()<deadline:
-        output=log.read_text(errors="replace")
+        output=log.read_bytes()[offset:].decode(errors="replace")
+        if "SMOKE: disconnected before assertions passed" in output or "SMOKE FIXTURE FAILURE" in output:
+            raise RuntimeError(f"{log.name}: fixture failure before completion\n{output[-12000:]}")
         if all(re.search(p,output) for p in patterns):
             print(f"PASS: {log.name}: {patterns}",flush=True)
             return
-        if "SMOKE: disconnected before assertions passed" in output:
-            raise RuntimeError(f"{log.name}: disconnected before assertions\n{output[-12000:]}")
         if "Failed to create backend OpenGL" in output and "Failed to create backend Vulkan" in output:
             raise RuntimeError(f"{log.name}: neither graphics backend initialized\n{output[-6000:]}")
         if proc.poll() is not None:
             raise RuntimeError(f"{log.name}: process exited {proc.returncode}\n{output[-6000:]}")
         time.sleep(2)
     raise RuntimeError(f"{log.name}: missing {patterns}\n{output[-6000:]}")
+def signal_file(path, value):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(value)
+    temporary.replace(path)
+
+
+def server_command(command, patterns):
+    offset = sl.stat().st_size
+    signal_file(server / "lootproxy-command.txt", command)
+    wait(s, sl, patterns, 120, offset)
+
+
+def client_phase(phase, unavailable=False):
+    offset = cl.stat().st_size
+    signal_file(client / "lootproxy-phase.txt", phase)
+    wait(c, cl, [rf"SMOKE: joined isolated Paper \[{phase}\]"], 90, offset)
+    if unavailable:
+        # JEI restarts on recipe updates. Each registration can block the render
+        # thread for three 30-second ALI requests, twice on this connection.
+        # Allow both cycles plus startup overhead, but require a real client tick
+        # with a completed, empty JEI runtime, not merely a timeout log.
+        wait(c, cl, [r"\[ali\] Data not ready. Requesting data from server \(Attempt 1/3\)",
+                     r"\[ali\] CRITICAL: Could not fetch data from server after 3 attempts",
+                     rf"NATIVE SMOKE PASS: ALI unavailable \[{phase}\]"], 240, offset)
+        output = cl.read_bytes()[offset:].decode(errors="replace")
+        if re.search(r"\[ali\] (Started receiving data|Adding loot information to JEI)", output):
+            raise RuntimeError("Failed rebuild served ALI data to a new connection")
+        attempts = re.findall(
+            r"\[ali\] (?:Data not ready\. Requesting data from server \(Attempt ([123])/3\)"
+            r"|CRITICAL: Could not fetch data from server after 3 attempts)", output)
+        cycle = ["1", "2", "3", ""]
+        if not attempts or attempts != cycle * (len(attempts) // len(cycle)):
+            raise RuntimeError(f"Unexpected ALI request lifecycle: {attempts}")
+        print(f"PASS: {len(attempts) // len(cycle)} complete ALI retry cycles without data", flush=True)
+    else:
+        wait(c, cl, [r"\[ali\] Adding loot information to JEI",
+                     rf"NATIVE SMOKE PASS: ALI JEI parity fixtures \[{phase}\]"], 120, offset)
+
+
+def disconnect(phase):
+    offset = cl.stat().st_size
+    server_command("disconnect", [r"SMOKE FIXTURE: kicked client"])
+    wait(c, cl, [rf"SMOKE: disconnected after assertions \[{phase}\]"], 60, offset)
+
+
 try:
+    subprocess.run(["gradle", "-p", "native", "smokeFixtureJar", "--no-daemon", "--console=plain"],
+                   cwd=root, check=True, timeout=300)
+    shutil.copy2(root / "native/build/smoke-fixture/LootProxySmokeFixture.jar", plugins)
     s,sl=launch("paper-smoke",["gradle","-p","integration/server","runServer",f"-PagentJar={agent}","--no-daemon","--console=plain"])
     wait(s,sl,[r"Native ALI snapshot ready",r"Enabling JReiProxyServer",r"Done \("],300)
     env=os.environ.copy()
@@ -136,10 +184,27 @@ try:
         "-screen 0 1280x720x24 +extension GLX +render -noreset",
         "gradle","-p","integration/client","runClient","--no-daemon","--console=plain"],env=env)
     wait(c,cl,[r"SMOKE: initialized explicit client driver"],240)
-    wait(c,cl,[r"SMOKE: explicitly connecting to"],120)
-    wait(c,cl,[r"SMOKE: joined isolated Paper"],90)
-    wait(c,cl,[r"Adding loot information to JEI",r"NATIVE SMOKE PASS: ALI JEI parity fixtures"],120)
-    print("PASS: vanilla and overridden registry entries verified through the original ALI client and JEI index",flush=True)
+    client_phase("initial")
+    disconnect("initial")
+    client_phase("reconnect")
+    disconnect("reconnect")
+
+    # Change only the weighted zombie drop; retain the nested diamond and all other fixtures.
+    zombie_path = pack / "data/minecraft/loot_table/entities/zombie.json"
+    zombie = json.loads(zombie_path.read_text())
+    zombie["pools"][0]["entries"][0]["name"] = "minecraft:emerald"
+    zombie_path.write_text(json.dumps(zombie))
+    server_command("reload", [r"Native ALI snapshot ready"])
+    client_phase("reload")
+    disconnect("reload")
+
+    server_command("fail", [r"Native ALI snapshot unavailable",
+                            r"SMOKE FIXTURE: failed rebuild discarded snapshot and pending transfer"])
+    client_phase("unavailable", unavailable=True)
+    disconnect("unavailable")
+    server_command("recover", [r"Native ALI snapshot ready"])
+    client_phase("recovery")
+    print("PASS: initial sync, same-snapshot reconnect, reload, failed rebuild and recovery", flush=True)
 except BaseException:
     for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):
         if log.exists():

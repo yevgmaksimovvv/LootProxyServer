@@ -1,0 +1,88 @@
+package io.github.yevgmaksimovvv.lootproxy.test;
+
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.BiPredicate;
+
+/** Test-only controller, running on the isolated server's tick thread. */
+public final class SmokeFixture extends JavaPlugin {
+    private static final Path COMMAND = Path.of("lootproxy-command.txt");
+    private static final String FAILED = "lootproxy.ali.access.failed";
+
+    @Override public void onEnable() {
+        getServer().getScheduler().runTaskTimer(this, this::poll, 1, 1);
+    }
+
+    private void poll() {
+        if (!Files.exists(COMMAND)) return;
+        try {
+            String command = Files.readString(COMMAND).strip();
+            Files.delete(COMMAND);
+            switch (command) {
+                case "disconnect" -> {
+                    if (getServer().getOnlinePlayers().size() != 1)
+                        throw new IllegalStateException("Expected one client to disconnect");
+                    getServer().getOnlinePlayers().forEach(player -> player.kickPlayer("Smoke phase complete"));
+                    getLogger().info("SMOKE FIXTURE: kicked client");
+                }
+                case "reload" -> reloadResources();
+                case "fail" -> failRebuild();
+                case "recover" -> {
+                    System.clearProperty(FAILED);
+                    reloadResources();
+                }
+                default -> throw new IllegalArgumentException(command);
+            }
+        } catch (Exception e) {
+            getLogger().log(java.util.logging.Level.SEVERE, "SMOKE FIXTURE FAILURE", e);
+        }
+    }
+
+    private void reloadResources() {
+        if (!getServer().dispatchCommand(getServer().getConsoleSender(), "minecraft:reload"))
+            throw new IllegalStateException("Resource reload command not dispatched");
+    }
+
+    private void failRebuild() throws ReflectiveOperationException {
+        // Seed an actual pending transfer and invoke the actual rebuild on one server tick,
+        // so the normal sender cannot drain it before the failure. No production test hook.
+        var plugin = getServer().getPluginManager().getPlugin("LootProxyNative");
+        if (plugin == null) throw new IllegalStateException("Missing bridge");
+        var snapshot = field(plugin, "snapshot");
+        var queue = field(plugin, "transfers");
+        var frames = (List<?>) snapshot.get(plugin);
+        if (frames.isEmpty()) throw new IllegalStateException("No previous snapshot");
+        var transfers = queue.get(plugin);
+        method(transfers, "request", UUID.class, List.class, long.class)
+                .invoke(transfers, UUID.randomUUID(), frames, System.nanoTime());
+        if (((java.util.Map<?, ?>) field(transfers, "transfers").get(transfers)).isEmpty())
+            throw new IllegalStateException("Expected a pending transfer before rebuild");
+        System.setProperty(FAILED, "controlled smoke fixture failure");
+        method(plugin, "rebuild").invoke(plugin);
+        if (!((List<?>) snapshot.get(plugin)).isEmpty())
+            throw new IllegalStateException("Failed rebuild retained previous snapshot");
+        BiPredicate<UUID, Object> reject = (id, frame) -> {
+            throw new IllegalStateException("Failed rebuild retained pending frame");
+        };
+        method(transfers, "sendTick", BiPredicate.class).invoke(transfers, reject);
+        getLogger().info("SMOKE FIXTURE: failed rebuild discarded snapshot and pending transfer");
+    }
+
+    private static Field field(Object target, String name) throws ReflectiveOperationException {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static Method method(Object target, String name, Class<?>... types) throws ReflectiveOperationException {
+        Method method = target.getClass().getDeclaredMethod(name, types);
+        method.setAccessible(true);
+        return method;
+    }
+}

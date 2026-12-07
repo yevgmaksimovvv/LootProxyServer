@@ -54,3 +54,18 @@ tasks.register('cpd', JavaExec) {
          '--dir', file('agent/src/main/java').absolutePath, '--format', 'text'
 }
 tasks.named('check') { dependsOn tasks.named('cpd') }
+
+// Isolated smoke fixture only; never included in the distributable plugin or agent.
+tasks.register('compileSmokeFixture', JavaCompile) {
+    source = fileTree('../integration/server/src/main/java') { include '**/*.java' }
+    classpath = sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('smoke-fixture/classes')
+    javaCompiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }
+}
+tasks.register('smokeFixtureJar', Jar) {
+    dependsOn tasks.named('compileSmokeFixture')
+    from(tasks.named('compileSmokeFixture').flatMap { it.destinationDirectory })
+    from('../integration/server/src/main/resources')
+    archiveFileName = 'LootProxySmokeFixture.jar'
+    destinationDirectory = layout.buildDirectory.dir('smoke-fixture')
+}

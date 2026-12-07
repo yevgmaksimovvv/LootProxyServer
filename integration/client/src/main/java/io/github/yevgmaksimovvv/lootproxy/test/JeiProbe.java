@@ -57,15 +57,18 @@ public final class JeiProbe implements IModPlugin {
         runtime = null;
     }
 
-    static boolean verify() {
+    static boolean verify(boolean reloaded) {
         if (runtime == null) return false;
 
         Predicate<EntityLootType> zombieId = recipe -> recipe.variant().toString().equals("minecraft:entities/zombie");
-        var zombie = lookup(ENTITY, RecipeIngredientRole.OUTPUT, Items.NETHER_STAR, zombieId);
+        Item expected = reloaded ? Items.EMERALD : Items.NETHER_STAR;
+        Item previous = reloaded ? Items.NETHER_STAR : Items.EMERALD;
+        var zombie = lookup(ENTITY, RecipeIngredientRole.OUTPUT, expected, zombieId);
         if (zombie.isEmpty()) return false;
 
         // The original weighted and nested reference regression.
-        requireChance(leaves(zombie.get().entry()), Items.NETHER_STAR, 0.25f);
+        requireChance(leaves(zombie.get().entry()), expected, 0.25f);
+        requireAbsent(ENTITY, zombie.get(), previous, zombieId);
         requireChance(leaves(zombie.get().entry()), Items.DIAMOND, 1f);
         requireIndexed(ENTITY, RecipeIngredientRole.OUTPUT, Items.DIAMOND, zombieId);
         requireAbsent(ENTITY, zombie.get(), Items.ROTTEN_FLESH, zombieId);
@@ -98,6 +101,22 @@ public final class JeiProbe implements IModPlugin {
         requireAbsent(FISHING, fishing, Items.COD, fishingId);
 
         verifyTrades();
+        return true;
+    }
+
+    static boolean verifyUnavailable() {
+        if (runtime == null) return false;
+        // A newly initialized JEI runtime must not contain any ALI data after the failed request.
+        require(runtime.getRecipeManager().createRecipeLookup(ENTITY).includeHidden().get().findAny().isEmpty(),
+                "Failed rebuild left entity loot in JEI");
+        require(runtime.getRecipeManager().createRecipeLookup(BLOCK).includeHidden().get().findAny().isEmpty(),
+                "Failed rebuild left block loot in JEI");
+        require(runtime.getRecipeManager().createRecipeLookup(CHEST).includeHidden().get().findAny().isEmpty(),
+                "Failed rebuild left chest loot in JEI");
+        require(runtime.getRecipeManager().createRecipeLookup(FISHING).includeHidden().get().findAny().isEmpty(),
+                "Failed rebuild left fishing loot in JEI");
+        require(runtime.getRecipeManager().createRecipeLookup(TRADE).includeHidden().get().findAny().isEmpty(),
+                "Failed rebuild left trades in JEI");
         return true;
     }
 
@@ -137,9 +156,9 @@ public final class JeiProbe implements IModPlugin {
     private static <T extends IType> void requireAbsent(IRecipeType<RecipeHolder<T>> type,
             T recipe, Item item, Predicate<T> identity) {
         require(leaves(recipe.entry()).stream().noneMatch(leaf -> matches(leaf, item)),
-                "ALI displays stale vanilla loot: " + item);
+                "ALI displays stale loot: " + item);
         require(lookup(type, RecipeIngredientRole.OUTPUT, item, identity).isEmpty(),
-                "ALI indexes stale vanilla loot: " + item);
+                "ALI indexes stale loot: " + item);
     }
 
     private static List<IItemNode> leaves(IDataNode node) {

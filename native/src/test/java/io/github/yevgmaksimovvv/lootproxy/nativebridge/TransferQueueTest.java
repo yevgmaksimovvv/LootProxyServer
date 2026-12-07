@@ -52,6 +52,51 @@ class TransferQueueTest {
     }
 
     @Test
+    void overlappingSnapshotsRemainCoherentAcrossTicks() {
+        var queue = new TransferQueue<String>();
+        var a = new ArrayList<String>();
+        var b = new ArrayList<String>();
+        var old = List.of("old-start", "old-0", "old-1", "old-2", "old-done");
+        var current = List.of("new-start", "new-0", "new-1", "new-done");
+        queue.request(A, old, 0);
+        queue.sendTick((id, frame) -> a.add(frame));
+        queue.request(B, current, SECOND);
+        queue.request(A, current, 10 * SECOND - 1);
+        for (int i = 0; i < 3; i++) {
+            queue.sendTick((id, frame) -> (id.equals(A) ? a : b).add(frame));
+        }
+        assertEquals(old, a);
+        assertEquals(current, b);
+    }
+
+    @Test
+    void retryAtExactCooldownBoundaryReplacesRemainingGeneration() {
+        var queue = new TransferQueue<String>();
+        var sent = new ArrayList<String>();
+        queue.request(A, List.of("old-start", "old-0", "old-1", "old-2", "old-done"), 0);
+        queue.sendTick((id, frame) -> sent.add(frame));
+        sent.clear();
+        queue.request(A, List.of("new-start", "new-done"), 10 * SECOND);
+        queue.sendTick((id, frame) -> sent.add(frame));
+        assertEquals(List.of("new-start", "new-done"), sent);
+    }
+
+    @Test
+    void failedRebuildClearsAllPendingStreamsAndEmptyRequestsDoNotConsumeCooldown() {
+        var queue = new TransferQueue<String>();
+        var sent = new ArrayList<String>();
+        queue.request(A, List.of("old-start", "old-done"), 0);
+        queue.request(B, List.of("old-start", "old-done"), 0);
+        queue.clearTransfers();
+        queue.request(A, List.of(), 10 * SECOND);
+        queue.sendTick((id, frame) -> sent.add(frame));
+        assertEquals(List.of(), sent);
+        queue.request(A, List.of("recovered"), 10 * SECOND);
+        queue.sendTick((id, frame) -> sent.add(frame));
+        assertEquals(List.of("recovered"), sent);
+    }
+
+    @Test
     void failedSendDropsRemainingFrames() {
         var queue = new TransferQueue<String>();
         var sent = new ArrayList<String>();

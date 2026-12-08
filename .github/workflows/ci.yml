@@ -18,6 +18,7 @@ jobs:
     outputs:
       candidate_sha: ${{ steps.filter.outputs.candidate_sha }}
       performance_required: ${{ steps.filter.outputs.performance_required }}
+      gate_started_at: ${{ steps.filter.outputs.gate_started_at }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "candidate_sha=$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
+          echo "gate_started_at=$(date -u +%s)" >> "$GITHUB_OUTPUT"
 
           if [[ "$EVENT_NAME" != "pull_request" ]]; then
             echo "performance_required=true" >> "$GITHUB_OUTPUT"
@@ -100,6 +102,7 @@ jobs:
           FAILURE_RESULT: ${{ needs.integration-failure-recovery.result }}
           PERFORMANCE_RESULT: ${{ needs.performance.result }}
           PERFORMANCE_REQUIRED: ${{ needs.changes.outputs.performance_required }}
+          GATE_STARTED_AT: ${{ needs.changes.outputs.gate_started_at }}
         run: |
           set -euo pipefail
           failures=()
@@ -113,6 +116,16 @@ jobs:
             [[ "$PERFORMANCE_RESULT" == "success" ]] || failures+=("performance: $PERFORMANCE_RESULT (required)")
           elif [[ "$PERFORMANCE_RESULT" != "skipped" && "$PERFORMANCE_RESULT" != "success" ]]; then
             failures+=("performance: unexpected result $PERFORMANCE_RESULT")
+          fi
+
+          finished_at="$(date -u +%s)"
+          if [[ -n "$GATE_STARTED_AT" ]]; then
+            duration_seconds=$((finished_at - GATE_STARTED_AT))
+            echo "End-to-end fast-gate duration: ${duration_seconds}s"
+            {
+              echo "## Fast gate"
+              echo "- End-to-end duration: ${duration_seconds}s (from changes job start through all required jobs)"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
           if (( ${#failures[@]} > 0 )); then

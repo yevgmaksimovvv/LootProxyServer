@@ -71,7 +71,7 @@ The previous workflow had one serial build job followed by a release job. In [ru
 
 The issue records the end-to-end duration as 19m39s; the raw job timestamps span 19m41s. Integration and distribution validation completed successfully. The performance process ended with exit code 143 after the runner logged a shutdown signal; the logs do not establish why the runner was stopped. The release job was skipped for this PR. Six other runs on the same branch were cancelled as newer commits arrived and are not counted as failures.
 
-This is one completed baseline sample, not a statistically meaningful median. The acceptance target is a median fast-gate duration of at most 8 minutes across three comparable ubuntu-latest PR runs. Record actual run IDs and durations in the implementation PR; report runner/environment deviations instead of weakening checks.
+This is one completed baseline sample, not a statistically meaningful median. The acceptance target is a median end-to-end fast-gate duration of at most 8 minutes across three comparable ubuntu-latest PR runs. The fast-gate job summary measures from the changes job start through completion of every applicable required job; it does not report the short aggregator job runtime alone. Record actual run IDs and durations in the implementation PR; report runner/environment deviations instead of weakening checks.
 
 ## References
 

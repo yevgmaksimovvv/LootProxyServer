@@ -14,14 +14,14 @@ The CI job uploads `performance-evidence` with the exact checkout SHA, software/
 The benchmark measures three distinct snapshots:
 
 - **Vanilla-only registry:** a separate Paper world with only the vanilla datapack enabled.
-- **Ordinary integration fixture:** the repository's existing datapack fixture, covering entity, block, chest, fishing and villager-trade overrides. Its snapshot size is taken from the ordinary end-to-end smoke run.
+- **Ordinary integration fixture:** the repository's existing datapack fixture, covering entity, block, chest, fishing and villager-trade overrides. Its snapshot size is measured during the benchmark and cross-checked against the ordinary end-to-end smoke run.
 - **Expanded synthetic fixture:** the integration fixture plus 1,536 deterministic chest tables, each with sixteen seeded weighted item entries and counts. This is a controlled stress fixture, not a real map or a claim about typical production data.
 
-The benchmark records compressed bytes, chunk count and ALI snapshot build time for each fixture. The vanilla-only measurement is a separate single server startup; the expanded fixture is measured in each paired enabled trial.
+The benchmark records compressed bytes, chunk count and ALI snapshot build time for each fixture. The vanilla-only measurement is a separate single server startup. The ordinary fixture is used for the paired baseline/enabled trials; the expanded fixture is measured after a live datapack update and resource reload in the final enabled trial.
 
 ## Method
 
-The same saved flat world is cloned for three alternating pairs of Paper 26.3 build 272 trials. The baseline omits the bridge and Java agent only. Both run the same measurement fixture and recipe proxy, with JDK 25 and 1–3 GiB server heap. The benchmark measures startup to the Paper load event and first tick or snapshot publication, resource reload to the reload event and first tick or snapshot publication, and the bridge's own logged snapshot build time. Resource reload event time includes command polling and the vanilla reload, but excludes the subsequent bridge rebuild. No production code is instrumented.
+The same saved flat world is cloned for three alternating pairs of Paper 26.3 build 272 trials. The baseline omits the bridge and Java agent only. Baseline and enabled trials use the same ordinary integration datapack and recipe proxy, with JDK 25 and 1–3 GiB server heap. In the final enabled trial, the expanded synthetic tables are added to the active datapack and measured after a real resource reload. The benchmark measures startup to the Paper load event and first tick or snapshot publication, resource reload to the reload event and first tick or snapshot publication, and the bridge's own logged snapshot build time. Resource reload event time includes command polling and the vanilla reload, but excludes the subsequent bridge rebuild. No production code is instrumented.
 
 Paper tick-end events record raw tick duration, timestamp, tick number, used Java heap and active transfer count. Linux samples server RSS and high-water RSS every 200 ms. Peak sampled used heap and process RSS high-water are distinguished from a post-GC used-heap/RSS reading (an estimate of live retention, not a heap-dump retained-size analysis). The explicit GC runs after the timed steady and reload windows; RSS includes native memory. Steady state is sampled for 15 seconds after a five-second warmup. Report nearest-rank p95/p99, median, maximum and observed tick rate.
 
@@ -51,6 +51,6 @@ These are ideal queue bounds, not network throughput measurements. The upstream 
 
 ## Interpretation
 
-Use the generated paired-trial report for measured variability and `network.json` for per-client results. CI hardware, software rendering, loopback transport, an idle flat world, finite fixture complexity and short sampling windows limit generalization. The measured 1/2/5/10-client envelope applies only to the tested snapshot and CI environment; it is not a production load test or a guarantee for arbitrary datapacks, maps, plugin behavior, network latency or slower servers. No wall-clock performance threshold is asserted. An overlapping-request or integrity failure is reported rather than silently relaxing the test.
+Use the generated paired-trial report for measured variability and `network.json` for per-client results. CI hardware, software rendering, loopback transport, an idle flat world, finite fixture complexity and short sampling windows limit generalization. The measured 1/2/5/10-client envelope applies only to the tested ordinary and expanded snapshots and CI environment; it is not a production load test or a guarantee for arbitrary datapacks, maps, plugin behavior, network latency or slower servers. No wall-clock performance threshold is asserted. An overlapping-request or integrity failure is reported rather than silently relaxing the test.
 
 Before changing the sender, compare real deployed snapshot sizes and request concurrency with the measured results and upstream timeout. Consider a separately reviewed scheduling or retry strategy only if measured workload justifies it.

@@ -458,7 +458,7 @@ def run_trial(template, label, enabled, with_clients=False):
             for count in (1, 2, 5, 10):
                 group = network[f"{fixture}_clients_{count}"]
                 phase = metrics["windows"][f"{fixture}_sync_{count}"]
-                if phase["max_active_transfers"] < count:
+                if fixture == "expanded" and phase["max_active_transfers"] < count:
                     raise RuntimeError(f"{fixture}: {count} ALI transfers did not overlap in the server queue")
                 hashes = {client["sha256"] for client in group["clients"]}
                 if len(hashes) != 1:

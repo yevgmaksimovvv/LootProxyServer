@@ -14,6 +14,7 @@ URIs: mirror+file:/etc/apt/apt-mirrors.txt
 Suites: resolute resolute-updates resolute-backports
 Components: main universe restricted multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+Architectures: amd64 i386
 
 Types: deb
 URIs: mirror+file:/etc/apt/apt-mirrors.txt

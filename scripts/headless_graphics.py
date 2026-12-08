@@ -112,7 +112,9 @@ def parse_apt_download_plan(output: str) -> list[str]:
         except ValueError:
             continue
         if len(fields) >= 3 and fields[1].endswith(".deb"):
-            plan.append(" ".join(fields))
+            # Exclude the selected mirror URI: package filename, size and digest
+            # identify the archive and keep cache keys stable across runner regions.
+            plan.append(" ".join(fields[1:]))
     return sorted(plan)
 
 

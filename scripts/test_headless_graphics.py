@@ -52,7 +52,7 @@ Components: main
 
 
 class AptArchiveCacheTests(unittest.TestCase):
-    def test_extracts_only_package_archive_uris(self):
+    def test_extracts_package_archive_identity_without_mirror_uri(self):
         output = """'file:/etc/apt/apt-mirrors.txt' apt-mirrors.txt 144
 'http://mirror/pool/libegl-mesa0_1_amd64.deb' libegl-mesa0_1_amd64.deb 135000 MD5Sum:abc
 'http://mirror/pool/mesa-vulkan-drivers_1_amd64.deb' mesa-vulkan-drivers_1_amd64.deb 23100000 MD5Sum:def
@@ -75,8 +75,8 @@ class AptArchiveCacheTests(unittest.TestCase):
 
     def test_cache_key_is_order_independent_and_version_sensitive(self):
         first = [
-            "'https://mirror/a_1_amd64.deb' a_1_amd64.deb 100 MD5Sum:aaa",
-            "'https://mirror/b_1_amd64.deb' b_1_amd64.deb 200 MD5Sum:bbb",
+            "a_1_amd64.deb 100 MD5Sum:aaa",
+            "b_1_amd64.deb 200 MD5Sum:bbb",
         ]
         self.assertEqual(
             package_cache_key(first, "resolute", "amd64"),

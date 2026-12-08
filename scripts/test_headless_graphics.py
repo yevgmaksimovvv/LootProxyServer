@@ -21,7 +21,7 @@ Suites: resolute-security
 Components: main universe restricted multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 """
-        selected, suites = select_ubuntu_update_sources(source, "resolute")
+        selected, suites = select_ubuntu_update_sources(source, "resolute", "amd64")
 
         self.assertEqual(suites, ["resolute-updates", "resolute-security"])
         self.assertIn("Suites: resolute-updates", selected)
@@ -30,6 +30,8 @@ Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
         self.assertNotIn("resolute-backports", selected)
         self.assertEqual(selected.count("mirror+file:/etc/apt/apt-mirrors.txt"), 2)
         self.assertEqual(selected.count("Signed-By:"), 2)
+        self.assertEqual(selected.count("Architectures: amd64"), 2)
+        self.assertNotIn("i386", selected)
 
     def test_ignores_disabled_update_sources(self):
         source = """Types: deb
@@ -39,7 +41,7 @@ Components: main
 Enabled: no
 """
         with self.assertRaisesRegex(ValueError, "no enabled Ubuntu update/security pockets"):
-            select_ubuntu_update_sources(source, "resolute")
+            select_ubuntu_update_sources(source, "resolute", "amd64")
 
     def test_fails_when_no_relevant_pocket_exists(self):
         source = """Types: deb

@@ -217,7 +217,9 @@ if __name__ == "__main__":
             client_phase("unavailable", unavailable=True)
             disconnect("unavailable")
             server_command("recover", [r"Native ALI snapshot ready"])
-            client_phase("recovery")
+            # This isolated scenario has not changed the datapack; verify the base fixture.
+            recovery_phase = "initial" if scenario == "failure-recovery" else "recovery"
+            client_phase(recovery_phase)
 
         if scenario == "happy-path":
             print("PASS: initial sync, same-snapshot reconnect and successful datapack reload", flush=True)

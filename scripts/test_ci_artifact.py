@@ -8,8 +8,22 @@ import unittest
 from ci_artifact import (
     PINNED_UPSTREAM_REVISION,
     create_manifest,
-    expected_artifacts,
     verify_manifest,
+)
+
+
+EXPECTED_ARTIFACTS = (
+    "native/build/libs/LootProxyNative-0.2.0-rc.2.jar",
+    "native/agent/build/libs/LootProxyAccess-0.2.0-rc.2.jar",
+    "native/build/smoke-fixture/LootProxySmokeFixture.jar",
+    "upstream/aci/fabric/build/libs/AdvancedCoreInfo-fabric-26.3-1.7.0.jar",
+    "upstream/ali/fabric/build/libs/AdvancedLootInfo-fabric-26.3-2.7.0.jar",
+    "dist/LootProxyNative-0.2.0-rc.2.jar",
+    "dist/LootProxyAccess-0.2.0-rc.2.jar",
+    "dist/AdvancedCoreInfo-fabric-26.3-1.7.0.jar",
+    "dist/AdvancedLootInfo-fabric-26.3-2.7.0.jar",
+    "dist/SHA256SUMS",
+    "ci-artifact/agent-dependencies.txt",
 )
 
 
@@ -20,7 +34,7 @@ class BuildArtifactManifestTests(unittest.TestCase):
         properties = self.root / "native" / "gradle.properties"
         properties.parent.mkdir(parents=True)
         properties.write_text("releaseVersion=0.2.0-rc.2\n", encoding="utf-8")
-        for relative_path in expected_artifacts(self.root):
+        for relative_path in EXPECTED_ARTIFACTS:
             path = self.root / relative_path
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(f"artifact:{relative_path}".encode("utf-8"))
@@ -34,13 +48,13 @@ class BuildArtifactManifestTests(unittest.TestCase):
 
         self.assertTrue(manifest_path.is_file())
         manifest = verify_manifest(self.root, candidate_sha)
-        self.assertEqual(set(manifest["artifacts"]), set(expected_artifacts(self.root)))
+        self.assertEqual(set(manifest["artifacts"]), set(EXPECTED_ARTIFACTS))
         self.assertEqual(manifest["candidate_sha"], candidate_sha)
 
     def test_verification_rejects_modified_artifact(self) -> None:
         candidate_sha = "b" * 40
         create_manifest(self.root, candidate_sha, PINNED_UPSTREAM_REVISION)
-        target = self.root / expected_artifacts(self.root)[0]
+        target = self.root / EXPECTED_ARTIFACTS[0]
         target.write_bytes(b"modified")
 
         with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
@@ -51,6 +65,21 @@ class BuildArtifactManifestTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "Artifact SHA mismatch"):
             verify_manifest(self.root, "d" * 40)
+
+    def test_verification_rejects_missing_artifact(self) -> None:
+        candidate_sha = "f" * 40
+        create_manifest(self.root, candidate_sha, PINNED_UPSTREAM_REVISION)
+        (self.root / EXPECTED_ARTIFACTS[0]).unlink()
+
+        with self.assertRaisesRegex(RuntimeError, "Missing or invalid downloaded artifact"):
+            verify_manifest(self.root, candidate_sha)
+
+    def test_verification_rejects_non_object_manifest(self) -> None:
+        manifest_path = self.root / "ci-artifact" / "manifest.json"
+        manifest_path.write_text("[]", encoding="utf-8")
+
+        with self.assertRaisesRegex(RuntimeError, "JSON object"):
+            verify_manifest(self.root, "1" * 40)
 
     def test_creation_rejects_unpinned_upstream_revision(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "Unexpected upstream revision"):

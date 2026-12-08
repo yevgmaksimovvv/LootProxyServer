@@ -87,6 +87,8 @@ def verify_manifest(root: pathlib.Path, candidate_sha: str) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"Cannot read build artifact manifest: {error}") from error
 
+    if not isinstance(manifest, dict):
+        raise RuntimeError("Build artifact manifest must be a JSON object")
     if manifest.get("schema_version") != 1:
         raise RuntimeError("Unsupported build artifact manifest schema")
     if manifest.get("candidate_sha") != candidate_sha:

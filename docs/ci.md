@@ -11,6 +11,30 @@
 
 The performance schedule runs every Monday at 03:00 UTC. Manual runs can target an explicit commit SHA; otherwise they use the selected branch head.
 
+## Job dependency graph
+
+~~~mermaid
+flowchart TD
+  changes --> build
+  build --> happy[integration-happy-path]
+  build --> failure[integration-failure-recovery]
+  build --> perf[performance, conditional]
+  happy --> gate[fast-gate]
+  failure --> gate
+  perf --> gate
+  gate --> release[release, main only]
+~~~
+
+| Job | Depends on | Purpose |
+| --- | --- | --- |
+| changes | — | Candidate SHA and performance-path decision |
+| build | changes | Single producer of the verified artifact |
+| integration-happy-path | changes, build | Initial sync, reconnect and datapack reload |
+| integration-failure-recovery | changes, build | Failed rebuild, stale-data absence and recovery |
+| performance | changes, build; conditional | Full benchmark on a separate runner |
+| fast-gate | All applicable jobs | Stable required status check |
+| release | changes, build, fast-gate; main only | Publish the exact verified candidate |
+
 ## Required pull-request contract
 
 Every pull request runs:
@@ -36,9 +60,24 @@ build.yml produces exactly one shared artifact per workflow run: LootProxyServer
 - dist/
 - ci-artifact/manifest.json and the agent dependency report
 
-The manifest records the candidate commit SHA, pinned upstream revision and SHA-256 for every file in the artifact. Every consumer downloads the same artifact and verifies the manifest before using it. Integration and performance jobs do not rebuild ALI/ACI, the bridge or the smoke fixture. The release job downloads and verifies the same artifact; it never rebuilds release JARs.
+The manifest records the candidate commit SHA, pinned upstream revision and SHA-256 for every file in the artifact. The manifest itself is metadata and is not included in its own checksum map. Every consumer downloads the same artifact and verifies the manifest before using it. Integration and performance jobs do not rebuild ALI/ACI, the bridge or the smoke fixture. The release job downloads and verifies the same artifact; it never rebuilds release JARs.
 
-smoke.py expects the fixture JAR to exist before it starts. Its scenario selector lets the two integration jobs run independently without sharing server/client state. The benchmark continues to run its baseline/enabled pairs sequentially on one runner; concurrent load scenarios are not placed on the same runner.
+Abbreviated manifest example (the real artifact map contains all 11 files):
+
+~~~json
+{
+  "schema_version": 1,
+  "candidate_sha": "0000000000000000000000000000000000000000",
+  "upstream_revision": "c8818b43eb006f68c342e40096ff1efa3e120fd9",
+  "artifacts": {
+    "native/build/libs/LootProxyNative-0.2.0-rc.2.jar": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "native/build/smoke-fixture/LootProxySmokeFixture.jar": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "dist/SHA256SUMS": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  }
+}
+~~~
+
+smoke.py expects the fixture JAR to exist before it starts. Its scenario selector lets the two integration jobs run independently without sharing server/client state. The benchmark runs baseline/enabled pairs and its single-client/two-client phases sequentially on one isolated runner. Only the two-client phase intentionally overlaps client transfers. The reusable workflow is the seam for scenario-specific dispatch or a matrix in the follow-up performance work; this change does not treat timings from different runners as paired measurements.
 
 ## Triggers and release validation
 
@@ -71,7 +110,7 @@ The previous workflow had one serial build job followed by a release job. In [ru
 
 The issue records the end-to-end duration as 19m39s; the raw job timestamps span 19m41s. Integration and distribution validation completed successfully. The performance process ended with exit code 143 after the runner logged a shutdown signal; the logs do not establish why the runner was stopped. The release job was skipped for this PR. Six other runs on the same branch were cancelled as newer commits arrived and are not counted as failures.
 
-This is one completed baseline sample, not a statistically meaningful median. The acceptance target is a median end-to-end fast-gate duration of at most 8 minutes across three comparable ubuntu-latest PR runs. The fast-gate job summary measures from the changes job start through completion of every applicable required job; it does not report the short aggregator job runtime alone. Record actual run IDs and durations in the implementation PR; report runner/environment deviations instead of weakening checks.
+This is one completed baseline sample, not a statistically meaningful median. The acceptance target is a median fast-path duration of at most 8 minutes across three comparable ubuntu-latest PR runs where the optional performance job is intentionally skipped. The fast-gate job summary measures from the changes job start through completion of every applicable required job; it does not report the short aggregator job runtime alone. Performance-sensitive PRs, including this CI refactor, also wait for the full benchmark and must be reported separately rather than mixed into the ordinary fast-path median. Record actual run IDs and durations in the implementation PR; report runner/environment deviations instead of weakening checks.
 
 ## References
 

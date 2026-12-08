@@ -7,6 +7,13 @@ from headless_graphics import (
 )
 
 
+class RequiredGraphicsRuntimeTests(unittest.TestCase):
+    def test_keeps_egl_loader_mesa_implementation_and_lavapipe_driver(self):
+        self.assertIn("libegl1", PACKAGES)
+        self.assertIn("libegl-mesa0", PACKAGES)
+        self.assertIn("mesa-vulkan-drivers", PACKAGES)
+
+
 class UbuntuSourceSelectionTests(unittest.TestCase):
     def test_selects_only_updates_and_security_pockets(self):
         source = """Types: deb

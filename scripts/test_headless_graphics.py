@@ -60,10 +60,18 @@ class AptArchiveCacheTests(unittest.TestCase):
         self.assertEqual(
             parse_apt_download_plan(output),
             [
-                "'http://mirror/pool/libegl-mesa0_1_amd64.deb' libegl-mesa0_1_amd64.deb 135000 MD5Sum:abc",
-                "'http://mirror/pool/mesa-vulkan-drivers_1_amd64.deb' mesa-vulkan-drivers_1_amd64.deb 23100000 MD5Sum:def",
+                "libegl-mesa0_1_amd64.deb 135000 MD5Sum:abc",
+                "mesa-vulkan-drivers_1_amd64.deb 23100000 MD5Sum:def",
             ],
         )
+
+
+    def test_cache_plan_does_not_depend_on_selected_mirror(self):
+        mirror_a = """'http://azure.archive.ubuntu.com/pool/mesa/libegl-mesa0_1_amd64.deb' libegl-mesa0_1_amd64.deb 135000 MD5Sum:abc
+"""
+        mirror_b = """'https://archive.ubuntu.com/pool/mesa/libegl-mesa0_1_amd64.deb' libegl-mesa0_1_amd64.deb 135000 MD5Sum:abc
+"""
+        self.assertEqual(parse_apt_download_plan(mirror_a), parse_apt_download_plan(mirror_b))
 
     def test_cache_key_is_order_independent_and_version_sensitive(self):
         first = [

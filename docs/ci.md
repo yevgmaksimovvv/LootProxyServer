@@ -78,7 +78,25 @@ Abbreviated manifest example (the real artifact map contains all 11 files):
 }
 ~~~
 
-smoke.py expects the fixture JAR to exist before it starts. Its scenario selector lets the two integration jobs run independently without sharing server/client state. The benchmark runs baseline/enabled pairs and its single-client/two-client phases sequentially on one isolated runner. Only the two-client phase intentionally overlaps client transfers. The reusable workflow is the seam for scenario-specific dispatch or a matrix in the follow-up performance work; this change does not treat timings from different runners as paired measurements. The always-uploaded performance-evidence artifact contains result files and process logs; the larger disposable workspace is uploaded only when the benchmark job fails. Integration and performance runners check for preinstalled headless graphics packages first and invoke apt only for missing packages; package-index refresh is a fallback rather than an unconditional step.
+smoke.py expects the fixture JAR to exist before it starts. Its scenario selector lets the two integration jobs run independently without sharing server/client state. The benchmark runs baseline/enabled pairs and its single-client/two-client phases sequentially on one isolated runner. Only the two-client phase intentionally overlaps client transfers. The reusable workflow is the seam for scenario-specific dispatch or a matrix in the follow-up performance work; this change does not treat timings from different runners as paired measurements. The always-uploaded performance-evidence artifact contains result files and process logs; the larger disposable workspace is uploaded only when the benchmark job fails.
+
+## Headless graphics runtime
+
+Both integration and performance workflows call the same [setup-headless-graphics composite action](../.github/actions/setup-headless-graphics/action.yml), backed by one implementation in [scripts/headless_graphics.py](../scripts/headless_graphics.py). There is no duplicated APT shell setup in the workflows.
+
+The action follows this sequence:
+
+1. Check the required packages with `dpkg-query`. If all are installed, return without running APT.
+2. If packages are missing, build a temporary Deb822 source file containing only enabled official Ubuntu `<codename>-updates` and `<codename>-security` binary-package pockets for the runner's native architecture. Base, backports, PPAs and other third-party sources are not refreshed.
+3. Run `apt-get update` against that source file only. The command disables translation and DEP-11 metadata downloads and leaves unrelated APT indexes untouched.
+4. Resolve the current package plan with `apt-get --print-uris`. Cache only the exact required `.deb` archives. The cache key includes the Ubuntu codename, architecture, package filenames, sizes and archive digests; it does not pin package versions.
+5. Install from the restored archive cache when available. Cache failures are non-fatal: APT can download the same current package plan from the refreshed indexes.
+
+The script emits separate `HEADLESS_GRAPHICS_TIMING` measurements for the package check, targeted index refresh, package-plan resolution and installation. On installation failure it prints APT policy, installed package status, source configuration and Vulkan ICD diagnostics.
+
+The runtime check verifies the EGL loader, Mesa EGL implementation and Lavapipe ICD/library. This is only a prerequisite check: `smoke.py` still launches the real Paper server and original Fabric ALI/ACI + JEI client. The EGL and Vulkan packages are required and are not removed or replaced with mocks.
+
+Caching exact package archives is the selected optimization. A prepared runner image or custom container would add image maintenance and runtime complexity while not eliminating the need to validate the real Xvfb/EGL/Vulkan client path.
 
 ## Triggers and release validation
 
@@ -103,7 +121,7 @@ The current fast-gate timer is recorded by the first step of the `changes` job, 
 
 The corrected PR implementation run [#48096495879](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48096495879), candidate SHA `44fcd710d8ef944cbf125641e921cfdf8c9c7b21`, completed the full required gate in **610s (10m10s)**, including the performance benchmark. This PR changes performance-sensitive workflow files, so performance was required. This is a full-gate measurement, not an ordinary fast-path sample.
 
-The acceptance target is a median fast-gate duration of at most 8 minutes across three comparable `ubuntu-latest` PR runs where the performance job is intentionally skipped. Each sample must be a successful full PR run with `performance_required=false`, `performance: skipped`, and the duration taken from the `fast-gate` summary. Do not substitute the core-path duration from a full CI run.
+The acceptance target is a median fast-gate duration of at most 8 minutes across three comparable `ubuntu-26.04` PR runs using the same hosted-runner image version, where the performance job is intentionally skipped. Each sample must be a successful full PR run with `performance_required=false`, `performance: skipped`, and the duration taken from the `fast-gate` summary. Record the runner image version from each integration job log and discard samples from a different image version. Do not substitute the core-path duration from a full CI run.
 
 ### Fast-path samples
 
@@ -117,15 +135,24 @@ The three independent samples were triggered by docs-only commits on temporary m
 
 **Measured median: 522s (8m42s), 42s above the 8-minute target.** All three runs passed the build, both real integration scenarios and the fast-gate. All six integration runners used `ubuntu-26.04`, image version `20261129.15.1`.
 
-All six integration runners encountered HTTP 404 responses from `security.ubuntu.com` while fetching `libegl-mesa0` and/or `mesa-vulkan-drivers`. The existing fallback ran `apt-get update` and installed the dependencies successfully; no test or assertion was skipped. The dependency-setup step durations varied:
+All six integration runners lacked `libegl-mesa0` and `mesa-vulkan-drivers`. Their baked-in APT indexes selected version `26.0.8-1ubuntu0.3`, but the corresponding archives returned HTTP 404 from the Ubuntu mirrors. A successful `apt-get update` refreshed the candidate to `26.2.4-1ubuntu1~26.04.1`; the subsequent install succeeded. No test or assertion was skipped.
 
-| Sample | Happy-path dependency setup | Failure/recovery dependency setup |
-| --- | ---: | ---: |
-| 1 | 103s | 13s |
-| 2 | 18s | 87s |
-| 3 | 85s | 111s |
+The timestamps below are reconstructed from the six integration job logs. The package-check interval runs from the setup step start to its first output after the `dpkg-query` loop. The initial install ends at APT's `Unable to fetch some archives` error. Because the old `apt-get update -qq` emitted no normal output, its interval is bracketed from that error to the first package-list output of the retry install. The retry interval ends when the next smoke step starts.
 
-These environment delays are included in the measured fast-gate durations; they have not been subtracted or used to weaken the checks. The three-run median target is therefore **not met** under the observed hosted-runner/package-mirror conditions. The result is reported as measured rather than replaced with a core-path duration.
+| Run ID | Scenario | Package check | Initial install (404) | `apt-get update` | Retry install | Dependency step |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [48098910575](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48098910575) | Failure/recovery | 82ms | 2.81s | 4.41s | 5.65s | 12.95s |
+| [48098910575](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48098910575) | Happy path | 84ms | 4.48s | 4.76s | 5.37s | 14.69s |
+| [48100569677](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48100569677) | Happy path | 64ms | 3.24s | 5.53s | 8.28s | 17.12s |
+| [48100569677](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48100569677) | Failure/recovery | 97ms | 4.52s | 4.55s | 78.54s | 87.71s |
+| [48102533752](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48102533752) | Failure/recovery | 304ms | 6.64s | 5.56s | 98.19s | 110.70s |
+| [48102533752](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48102533752) | Happy path | 75ms | 2.93s | 3.55s | 5.66s | 12.21s |
+
+The package check took 64–304ms; the first install attempt took 2.81–6.64s; the targeted part of the old fallback update took 3.55–5.56s. The dominant variable was the retry install: four runners completed it in 5.37–8.28s, while two took 78.54s and 98.19s. Those slow logs report 36.1MB fetched in 1m14s at 487kB/s and 34.6MB in 1m33s at 371kB/s. The retry also upgraded Mesa dependencies, including `mesa-libgallium` (12.4MB), in addition to the 23.1MB Vulkan driver archive.
+
+This isolates the cause: stale package indexes force a guaranteed failed install attempt, but the long-tail delay is the subsequent package transfer, not the package-presence check or index refresh. The six dependency steps took 12.21–110.70s (approximately 13–111s). The fast-gate samples above include all of this time; no setup time is subtracted.
+
+The measured baseline median remains **522s (8m42s), 42s above target**.
 
 ## References
 

@@ -279,7 +279,7 @@ def prepare() -> None:
         raise RuntimeError("APT returned no .deb archive records for missing graphics packages")
 
     key = package_cache_key(plan, codename, subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip())
-    total_bytes = sum(int(shlex.split(line)[2]) for line in plan)
+    total_bytes = sum(int(shlex.split(line)[1]) for line in plan)
     print(f"APT package plan: {len(plan)} archives, {total_bytes} bytes", flush=True)
     print(f"APT archive cache key: {key}", flush=True)
     output_to_github(

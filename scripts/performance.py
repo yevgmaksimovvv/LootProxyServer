@@ -377,9 +377,11 @@ def report():
         lines.append(f"\n- {phase}: {json.dumps(final['windows'][phase])}")
     for group, values in network.items():
         lines.append(f"\n{group}: " + ", ".join(f"{r['client']}: {r['completion_seconds']:.3f}s, {r['attempts']} attempt(s), {r['bytes']} bytes" for r in values["clients"]))
-    small = re.search(SNAPSHOT, (ROOT / "paper-smoke.log").read_text())
-    if small:
-        lines.append(f"\nOrdinary smoke fixture: {small[1]} bytes, {small[2]} chunks (different launch configuration; size comparison only).")
+    smoke_log = ROOT / "paper-smoke.log"
+    if smoke_log.is_file():
+        small = re.search(SNAPSHOT, smoke_log.read_text())
+        if small:
+            lines.append(f"\nOrdinary smoke fixture: {small[1]} bytes, {small[2]} chunks (different launch configuration; size comparison only).")
     delta = statistics.median(r["reload_ready_ms"] for r in enabled) - statistics.median(r["reload_ready_ms"] for r in baseline)
     lines.append(f"\nObserved median reload-to-ready difference: {delta:.0f} ms. Investigate snapshot rebuild on the tick thread if this overhead exceeds the deployment\'s reload budget. The network envelope is limited to the tested fixture and two original clients; larger simulations can exceed the upstream timeout.")
     lines.append("\nSee docs/performance.md for methodology and limitations.")
@@ -394,9 +396,11 @@ def report():
 try:
     paper = download_paper()
     digest = extra_fixture()
-    save("environment.json", {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or output(["git", "rev-parse", "HEAD"]).strip(),
+    manifest_path = ROOT / "ci-artifact/manifest.json"
+    build_manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
+    save("environment.json", {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or build_manifest.get("candidate_sha") or output(["git", "rev-parse", "HEAD"]).strip(),
         "checkout": output(["git", "rev-parse", "HEAD"]).strip(),
-        "upstream": output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
+        "upstream": build_manifest.get("upstream_revision") or output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
         "java": output(["java", "-version"]), "gradle": output(["gradle", "--version"]),
         "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
         "java_flags": JAVA_FLAGS, "client_heap": "512m/2g", "extra_tables": EXTRA_TABLES,

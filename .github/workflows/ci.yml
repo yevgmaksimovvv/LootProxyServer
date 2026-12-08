@@ -1,102 +1,154 @@
-name: Build & integration
+name: CI
+
 on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
 jobs:
-  build:
+  changes:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    outputs:
+      candidate_sha: ${{ steps.filter.outputs.candidate_sha }}
+      performance_required: ${{ steps.filter.outputs.performance_required }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
         with:
-          repository: yanny7/AdvancedLootInfo
-          ref: c8818b43eb006f68c342e40096ff1efa3e120fd9
-          path: upstream
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.7.1'
-      - name: Build ALI and ACI
-        run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --no-daemon --stacktrace
-      - name: Build and unit-test Paper bridge
-        run: gradle -p native build --no-daemon --stacktrace
-      - name: Record agent dependency resolution
-        run: gradle -p native :agent:dependencies --configuration runtimeClasspath --console=plain > agent-dependencies.txt
-      - name: Install headless graphics dependencies
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-vulkan-drivers vulkan-tools mesa-utils
-      - name: Paper / Fabric / JEI integration
-        run: python3 scripts/smoke.py
+
+      - name: Determine candidate and performance scope
+        id: filter
+        shell: bash
         env:
-          LIBGL_ALWAYS_SOFTWARE: '1'
-      - name: Package tested files
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^releaseVersion=//p' native/gradle.properties)"
-          mkdir -p dist
-          cp "native/build/libs/LootProxyNative-$version.jar" dist/
-          cp "native/agent/build/libs/LootProxyAccess-$version.jar" dist/
-          cp upstream/aci/fabric/build/libs/AdvancedCoreInfo-fabric-26.3-1.7.0.jar dist/
-          cp upstream/ali/fabric/build/libs/AdvancedLootInfo-fabric-26.3-2.7.0.jar dist/
-          (cd dist && sha256sum *.jar > SHA256SUMS)
-      - name: Verify release contents
-        run: python3 scripts/check_dist.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: LootProxyServer
-          path: dist/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: integration-logs
-          path: |
-            paper-smoke.log
-            fabric-smoke.log
-            integration/server/run/logs/latest.log
-            integration/client/run/logs/latest.log
-            integration/client/run/crash-reports/
-            native/build/reports/
-            native/agent/build/reports/
-            agent-dependencies.txt
-          if-no-files-found: warn
-      - name: Isolated performance benchmark
-        run: python3 scripts/performance.py
+          echo "candidate_sha=$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
+
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "performance_required=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git diff --name-only "${BASE_SHA}...${CANDIDATE_SHA}" > changed-files.txt
+          cat changed-files.txt
+
+          if grep -Eq '^(native/src/|native/agent/src/|native/.*\.(gradle|properties)$|native/pmd\.xml$|scripts/(performance|smoke|ci_artifact)\.py$|scripts/test_ci_artifact\.py$|integration/|\.github/workflows/)' changed-files.txt; then
+            echo "performance_required=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "performance_required=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: changes
+    uses: ./.github/workflows/build.yml
+    with:
+      candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
+      artifact_name: LootProxyServer-build
+
+  integration-happy-path:
+    needs: [changes, build]
+    uses: ./.github/workflows/integration.yml
+    with:
+      candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
+      artifact_name: LootProxyServer-build
+      scenario: happy-path
+
+  integration-failure-recovery:
+    needs: [changes, build]
+    uses: ./.github/workflows/integration.yml
+    with:
+      candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
+      artifact_name: LootProxyServer-build
+      scenario: failure-recovery
+
+  performance:
+    needs: [changes, build]
+    if: needs.changes.outputs.performance_required == 'true'
+    uses: ./.github/workflows/performance.yml
+    with:
+      candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
+      artifact_name: LootProxyServer-build
+
+  fast-gate:
+    if: always()
+    needs:
+      - changes
+      - build
+      - integration-happy-path
+      - integration-failure-recovery
+      - performance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce required CI results
+        shell: bash
         env:
-          LIBGL_ALWAYS_SOFTWARE: '1'
-          LOOTPROXY_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: performance-evidence
-          path: performance-results/
-          if-no-files-found: warn
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          HAPPY_RESULT: ${{ needs.integration-happy-path.result }}
+          FAILURE_RESULT: ${{ needs.integration-failure-recovery.result }}
+          PERFORMANCE_RESULT: ${{ needs.performance.result }}
+          PERFORMANCE_REQUIRED: ${{ needs.changes.outputs.performance_required }}
+        run: |
+          set -euo pipefail
+          failures=()
+
+          [[ "$CHANGES_RESULT" == "success" ]] || failures+=("changes: $CHANGES_RESULT")
+          [[ "$BUILD_RESULT" == "success" ]] || failures+=("build: $BUILD_RESULT")
+          [[ "$HAPPY_RESULT" == "success" ]] || failures+=("integration-happy-path: $HAPPY_RESULT")
+          [[ "$FAILURE_RESULT" == "success" ]] || failures+=("integration-failure-recovery: $FAILURE_RESULT")
+
+          if [[ "$PERFORMANCE_REQUIRED" == "true" ]]; then
+            [[ "$PERFORMANCE_RESULT" == "success" ]] || failures+=("performance: $PERFORMANCE_RESULT (required)")
+          elif [[ "$PERFORMANCE_RESULT" != "skipped" && "$PERFORMANCE_RESULT" != "success" ]]; then
+            failures+=("performance: unexpected result $PERFORMANCE_RESULT")
+          fi
+
+          if (( ${#failures[@]} > 0 )); then
+            printf 'Required CI checks failed:\n'
+            printf ' - %s\n' "${failures[@]}"
+            exit 1
+          fi
+
+          echo "All applicable CI checks passed."
+
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [changes, build, fast-gate]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.candidate_sha }}
+          persist-credentials: false
+
       - uses: actions/download-artifact@v4
         with:
-          name: LootProxyServer
-          path: dist
+          name: LootProxyServer-build
+          path: .
+
+      - name: Verify release artifact for candidate SHA
+        env:
+          CANDIDATE_SHA: ${{ needs.changes.outputs.candidate_sha }}
+        run: python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
+
       - name: Publish release candidate
         env:
           GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ needs.changes.outputs.candidate_sha }}
         run: |
           set -euo pipefail
           version="$(sed -n 's/^releaseVersion=//p' native/gradle.properties)"
@@ -104,4 +156,4 @@ jobs:
             echo "Release v$version already exists"
             exit 0
           fi
-          gh release create "v$version" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "LootProxyServer $version" --notes "Paper 26.3 with ALI 2.7.0 and ACI 1.7.0. See the README for installation."
+          gh release create "v$version" dist/* --repo "$GITHUB_REPOSITORY" --target "$CANDIDATE_SHA" --prerelease --title "LootProxyServer $version" --notes "Paper 26.3 with ALI 2.7.0 and ACI 1.7.0. See the README for installation."

@@ -87,7 +87,7 @@ smoke.py expects the fixture JAR to exist before it starts. Its scenario selecto
 - Manual performance dispatch: build once, then run the full benchmark for the selected SHA.
 - Weekly schedule: build the current default-branch SHA once, then run the full benchmark.
 
-CI concurrency cancels obsolete PR/ref runs when newer commits arrive. The performance workflow does not independently cancel queued dispatch/scheduled runs. Cancelled runs are reported as cancellations, not test failures.
+CI concurrency cancels obsolete PR/ref runs when newer commits arrive. The standalone Performance workflow uses the fixed group `lootproxy-performance-orchestrator` for both `workflow_dispatch` and `schedule`, with `queue: max` and no `cancel-in-progress` setting (the default is false). Manual and scheduled runs therefore share one active slot and can retain up to 100 pending runs instead of replacing one another. Once the queue is full, additional runs are cancelled. GitHub does not guarantee dispatch-order FIFO: ordering is based on when a run starts waiting on the group, and actual start order can vary. Cancelled obsolete CI runs are cancellations, not test failures.
 
 ## Gradle execution and caching
 
@@ -97,38 +97,35 @@ The build and smoke jobs use Gradle's build cache and allow daemon reuse within 
 
 ## Baseline and target
 
-The previous workflow had one serial build job followed by a release job. In [run #48061705061](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48061705061), the job ran on ubuntu-latest:
+The previous workflow had one serial build job followed by release. In [run #48061705061](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48061705061), the job ran on `ubuntu-latest`. The old workflow had no explicit timer, so its comparable interval is reconstructed from the first checkout step (12:38:38 UTC) through completion of the final required benchmark step (12:58:15 UTC): **19m37s**. The raw job timestamps span 19m41s (12:38:36–12:58:17), including runner setup and final cleanup. The issue description records 19m39s; the log timestamps differ slightly. The benchmark process ended with exit code 143 after the runner logged a shutdown signal; the logs do not establish why the runner was stopped. This is one baseline observation, not a statistically meaningful median.
 
-| Step | Observed duration |
-| --- | ---: |
-| Build pinned ALI/ACI | 47 s |
-| Build and unit-test Paper bridge | 33 s |
-| Agent dependency report | 6 s |
-| Install headless graphics dependencies | 11 s |
-| Paper/Fabric/JEI integration | 4 min 42 s |
-| Isolated performance benchmark | 12 min 56 s |
-| End-to-end job | 19 min 41 s |
+The current fast-gate timer is recorded by the first step of the `changes` job, before checkout. The `fast-gate` job calculates elapsed time at its enforcement step after all applicable required jobs have completed. The reported duration therefore runs from the first `changes`-job step before checkout through the `fast-gate` enforcement step. It includes checkout, build, both integration jobs and the benchmark when required; it excludes time waiting for a runner to become available. Do not use the short aggregator job's own runtime.
 
-The issue records the end-to-end duration as 19m39s; the raw job timestamps span 19m41s. Integration and distribution validation completed successfully. The performance process ended with exit code 143 after the runner logged a shutdown signal; the logs do not establish why the runner was stopped. The release job was skipped for this PR. Six other runs on the same branch were cancelled as newer commits arrived and are not counted as failures.
+The corrected PR implementation run [#48096495879](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48096495879), candidate SHA `44fcd710d8ef944cbf125641e921cfdf8c9c7b21`, completed the full required gate in **610s (10m10s)**, including the performance benchmark. This PR changes performance-sensitive workflow files, so performance was required. This is a full-gate measurement, not an ordinary fast-path sample.
 
-This is one completed baseline sample, not a statistically meaningful median. The acceptance target is a median fast-path duration of at most 8 minutes across three comparable ubuntu-latest PR runs where the optional performance job is intentionally skipped. The fast-gate job summary measures from the changes job start through completion of every applicable required job; it does not report the short aggregator job runtime alone. Performance-sensitive PRs, including this CI refactor, also wait for the full benchmark and must be reported separately rather than mixed into the ordinary fast-path median. Record actual run IDs and durations in the implementation PR; report runner/environment deviations instead of weakening checks.
+The acceptance target is a median fast-gate duration of at most 8 minutes across three comparable `ubuntu-latest` PR runs where the performance job is intentionally skipped. Each sample must be a successful full PR run with `performance_required=false`, `performance: skipped`, and the duration taken from the `fast-gate` summary. Do not substitute the core-path duration from a full CI run.
 
-### Refactored PR run
+### Fast-path samples
 
-Run [#48076547700](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48076547700), candidate SHA `d18def19ddca4432110e3a7f0011051613865464`, completed successfully:
+The three independent samples were triggered by docs-only commits on temporary measurement PR #18 against this CI implementation. The changed file was only `docs/ci-fast-gate-samples.md`; performance-sensitive paths were unchanged.
 
-| Stage | Duration |
-| --- | ---: |
-| Shared build, tests and packaging | 1m30s |
-| Happy-path integration | 2m10s |
-| Failure/recovery integration | 4m49s |
-| Full performance workflow | 7m57s |
-| Core correctness path (changes start through both integrations) | 6m29s |
-| Full required gate, including performance | 9m45s |
+| Sample | Run ID | Commit SHA | Fast-gate duration | Performance |
+| --- | ---: | --- | ---: | --- |
+| 1 | [48098910575](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48098910575) | `2409c3ff8a0c11f3ed5928df26038710ec95bd4b` | 464s (7m44s) | skipped |
+| 2 | [48100569677](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48100569677) | `b2b2317a276b2cf6dfc7e2bdb1d539bab97cf2a2` | 522s (8m42s) | skipped |
+| 3 | [48102533752](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48102533752) | `fc74436e0928f59a1837e7f29a36643ac91d3d5e` | 540s (9m00s) | skipped |
 
-The full performance job ran concurrently with the integration jobs. This PR changed performance-sensitive workflow and harness files, so it required the benchmark; its 9m45 full-gate time is not an ordinary fast-path sample. The 6m29 core path is the comparable correctness portion. The previous serial run took 19m41, but its performance process ended with runner shutdown / exit 143; these are single-run observations, not a statistically valid speedup comparison.
+**Measured median: 522s (8m42s), 42s above the 8-minute target.** All three runs passed the build, both real integration scenarios and the fast-gate. All six integration runners used `ubuntu-26.04`, image version `20261129.15.1`.
 
-The initial performance-evidence artifact contained 3,503 files and 393,754,884 bytes because it included the disposable Paper/Fabric workspace. Successful runs now retain only `performance-results/`; the workspace is retained only on benchmark failure.
+All six integration runners encountered HTTP 404 responses from `security.ubuntu.com` while fetching `libegl-mesa0` and/or `mesa-vulkan-drivers`. The existing fallback ran `apt-get update` and installed the dependencies successfully; no test or assertion was skipped. The dependency-setup step durations varied:
+
+| Sample | Happy-path dependency setup | Failure/recovery dependency setup |
+| --- | ---: | ---: |
+| 1 | 103s | 13s |
+| 2 | 18s | 87s |
+| 3 | 85s | 111s |
+
+These environment delays are included in the measured fast-gate durations; they have not been subtracted or used to weaken the checks. The three-run median target is therefore **not met** under the observed hosted-runner/package-mirror conditions. The result is reported as measured rather than replaced with a core-path duration.
 
 ## References
 

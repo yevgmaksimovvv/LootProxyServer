@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       candidate_sha: ${{ steps.filter.outputs.candidate_sha }}
       performance_required: ${{ steps.filter.outputs.performance_required }}
@@ -50,7 +50,7 @@ jobs:
           git diff --name-only "${BASE_SHA}...${CANDIDATE_SHA}" > changed-files.txt
           cat changed-files.txt
 
-          if grep -Eq '^(native/src/|native/agent/src/|native/.*\.(gradle|properties)$|native/pmd\.xml$|scripts/(performance|smoke|ci_artifact)\.py$|scripts/test_ci_artifact\.py$|integration/|\.github/workflows/)' changed-files.txt; then
+          if grep -Eq '^(native/src/|native/agent/src/|native/.*\.(gradle|properties)$|native/pmd\.xml$|scripts/(performance|smoke|ci_artifact|headless_graphics)\.py$|scripts/test_(ci_artifact|headless_graphics)\.py$|integration/|\.github/(workflows|actions)/)' changed-files.txt; then
             echo "performance_required=true" >> "$GITHUB_OUTPUT"
           else
             echo "performance_required=false" >> "$GITHUB_OUTPUT"
@@ -95,7 +95,7 @@ jobs:
       - integration-happy-path
       - integration-failure-recovery
       - performance
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Enforce required CI results
         shell: bash
@@ -143,7 +143,7 @@ jobs:
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [changes, build, fast-gate]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:

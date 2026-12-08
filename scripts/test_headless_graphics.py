@@ -50,7 +50,7 @@ Suites: resolute resolute-backports
 Components: main
 """
         with self.assertRaisesRegex(ValueError, "no enabled Ubuntu update/security pockets"):
-            select_ubuntu_update_sources(source, "resolute")
+            select_ubuntu_update_sources(source, "resolute", "amd64")
 
 
 class AptArchiveCacheTests(unittest.TestCase):

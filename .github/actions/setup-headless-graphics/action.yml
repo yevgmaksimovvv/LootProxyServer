@@ -16,7 +16,7 @@ runs:
       uses: actions/cache@v4
       continue-on-error: true
       with:
-        path: /tmp/lootproxy-apt-archives
+        path: /tmp/lootproxy-apt-archives/*.deb
         key: headless-graphics-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache_key }}
 
     - name: Install headless graphics dependencies

@@ -15,8 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: performance-${{ github.event.inputs.candidate_sha || github.ref }}
-  cancel-in-progress: false
+  group: lootproxy-performance-orchestrator
+  queue: max
 
 jobs:
   build:

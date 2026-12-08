@@ -18,8 +18,13 @@ jobs:
     outputs:
       candidate_sha: ${{ steps.filter.outputs.candidate_sha }}
       performance_required: ${{ steps.filter.outputs.performance_required }}
-      gate_started_at: ${{ steps.filter.outputs.gate_started_at }}
+      gate_started_at: ${{ steps.timer.outputs.gate_started_at }}
     steps:
+      - name: Start fast-gate timer
+        id: timer
+        shell: bash
+        run: echo "gate_started_at=$(date -u +%s)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -36,7 +41,6 @@ jobs:
         run: |
           set -euo pipefail
           echo "candidate_sha=$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
-          echo "gate_started_at=$(date -u +%s)" >> "$GITHUB_OUTPUT"
 
           if [[ "$EVENT_NAME" != "pull_request" ]]; then
             echo "performance_required=true" >> "$GITHUB_OUTPUT"
@@ -124,7 +128,7 @@ jobs:
             echo "End-to-end fast-gate duration: ${duration_seconds}s"
             {
               echo "## Fast gate"
-              echo "- End-to-end duration: ${duration_seconds}s (from changes job start through all required jobs)"
+              echo "- End-to-end duration: ${duration_seconds}s (first changes-job step before checkout through the fast-gate enforcement step after all applicable jobs)"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 

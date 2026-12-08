@@ -170,6 +170,17 @@ def disconnect(phase):
     wait(c, cl, [rf"SMOKE: disconnected after assertions \[{phase}\]"], 60, offset)
 
 
+def reload_zombie_emerald():
+    # Preserve every other fixture while changing the weighted zombie drop.
+    zombie_path = pack / "data/minecraft/loot_table/entities/zombie.json"
+    zombie = json.loads(zombie_path.read_text())
+    zombie["pools"][0]["entries"][0]["name"] = "minecraft:emerald"
+    zombie_path.write_text(json.dumps(zombie))
+    server_command("reload", [r"Native ALI snapshot ready"])
+    client_phase("reload")
+    disconnect("reload")
+
+
 scenario = os.environ.get("LOOTPROXY_SMOKE_SCENARIO", "all")
 if scenario not in {"all", "happy-path", "failure-recovery"}:
     raise RuntimeError(f"Unsupported LOOTPROXY_SMOKE_SCENARIO: {scenario}")
@@ -199,27 +210,19 @@ if __name__ == "__main__":
             client_phase("reconnect")
             disconnect("reconnect")
 
-            # Change only the weighted zombie drop; retain the nested diamond and all other fixtures.
-            zombie_path = pack / "data/minecraft/loot_table/entities/zombie.json"
-            zombie = json.loads(zombie_path.read_text())
-            zombie["pools"][0]["entries"][0]["name"] = "minecraft:emerald"
-            zombie_path.write_text(json.dumps(zombie))
-            server_command("reload", [r"Native ALI snapshot ready"])
-            client_phase("reload")
-            disconnect("reload")
+            reload_zombie_emerald()
 
         if scenario in {"all", "failure-recovery"}:
             if scenario == "failure-recovery":
                 client_phase("initial")
                 disconnect("initial")
+                reload_zombie_emerald()
             server_command("fail", [r"Native ALI snapshot unavailable",
                                     r"SMOKE FIXTURE: failed rebuild discarded snapshot and pending transfer"])
             client_phase("unavailable", unavailable=True)
             disconnect("unavailable")
             server_command("recover", [r"Native ALI snapshot ready"])
-            # This isolated scenario has not changed the datapack; verify the base fixture.
-            recovery_phase = "recovery"
-            client_phase(recovery_phase)
+            client_phase("recovery")
 
         if scenario == "happy-path":
             print("PASS: initial sync, same-snapshot reconnect and successful datapack reload", flush=True)

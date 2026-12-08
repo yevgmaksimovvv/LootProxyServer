@@ -78,7 +78,7 @@ Abbreviated manifest example (the real artifact map contains all 11 files):
 }
 ~~~
 
-smoke.py expects the fixture JAR to exist before it starts. Its scenario selector lets the two integration jobs run independently without sharing server/client state. The benchmark runs baseline/enabled pairs and its single-client/two-client phases sequentially on one isolated runner. Only the two-client phase intentionally overlaps client transfers. The reusable workflow is the seam for scenario-specific dispatch or a matrix in the follow-up performance work; this change does not treat timings from different runners as paired measurements. The always-uploaded performance-evidence artifact contains result files and process logs; the larger disposable workspace is uploaded only when the benchmark job fails.
+smoke.py expects the fixture JAR to exist before it starts. Its scenario selector lets the two integration jobs run independently without sharing server/client state. The benchmark runs baseline/enabled pairs and its single-client/two-client phases sequentially on one isolated runner. Only the two-client phase intentionally overlaps client transfers. The reusable workflow is the seam for scenario-specific dispatch or a matrix in the follow-up performance work; this change does not treat timings from different runners as paired measurements. The always-uploaded performance-evidence artifact contains result files and process logs; the larger disposable workspace is uploaded only when the benchmark job fails. Integration and performance runners check for preinstalled headless graphics packages first and invoke apt only for missing packages; package-index refresh is a fallback rather than an unconditional step.
 
 ## Triggers and release validation
 

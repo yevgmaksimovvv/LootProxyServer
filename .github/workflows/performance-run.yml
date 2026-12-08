@@ -44,8 +44,37 @@ jobs:
         with:
           gradle-version: '9.7.1'
 
-      - name: Install headless graphics dependencies
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-vulkan-drivers vulkan-tools mesa-utils
+      - name: Ensure headless graphics dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(
+            xvfb
+            xauth
+            libgl1-mesa-dri
+            libglx-mesa0
+            libegl-mesa0
+            mesa-vulkan-drivers
+            vulkan-tools
+            mesa-utils
+          )
+          missing=()
+          for package in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed'; then
+              missing+=("$package")
+            fi
+          done
+
+          if (( ${#missing[@]} == 0 )); then
+            echo "All headless graphics dependencies are already installed."
+            exit 0
+          fi
+
+          echo "Installing missing packages: ${missing[*]}"
+          if ! sudo apt-get install -y --no-install-recommends "${missing[@]}"; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends "${missing[@]}"
+          fi
 
       - name: Run paired overhead and concurrency benchmark
         env:

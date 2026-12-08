@@ -119,13 +119,13 @@ The previous workflow had one serial build job followed by release. In [run #480
 
 The current fast-gate timer is recorded by the first step of the `changes` job, before checkout. The `fast-gate` job calculates elapsed time at its enforcement step after all applicable required jobs have completed. The reported duration therefore runs from the first `changes`-job step before checkout through the `fast-gate` enforcement step. It includes checkout, build, both integration jobs and the benchmark when required; it excludes time waiting for a runner to become available. Do not use the short aggregator job's own runtime.
 
-The corrected PR implementation run [#48096495879](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48096495879), candidate SHA `44fcd710d8ef944cbf125641e921cfdf8c9c7b21`, completed the full required gate in **610s (10m10s)**, including the performance benchmark. This PR changes performance-sensitive workflow files, so performance was required. This is a full-gate measurement, not an ordinary fast-path sample.
+The post-optimization full CI run [#48142631739](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48142631739), candidate SHA `dbe4fd0295055f202db24ba6fca61056d8df3e75`, completed successfully with performance required: build, both real integration scenarios and the full performance benchmark all passed. Its fast-gate summary was **516s (8m36s)**, including the performance benchmark; it is a full-CI validation, not an ordinary fast-path acceptance sample.
 
 The acceptance target is a median fast-gate duration of at most 8 minutes across three comparable `ubuntu-26.04` PR runs using the same hosted-runner image version, where the performance job is intentionally skipped. Each sample must be a successful full PR run with `performance_required=false`, `performance: skipped`, and the duration taken from the `fast-gate` summary. Record the runner image version from each integration job log and discard samples from a different image version. Do not substitute the core-path duration from a full CI run.
 
-### Fast-path samples
+### Baseline fast-path samples
 
-The three independent samples were triggered by docs-only commits on temporary measurement PR #18 against this CI implementation. The changed file was only `docs/ci-fast-gate-samples.md`; performance-sensitive paths were unchanged.
+The original three independent samples were triggered by docs-only commits on temporary measurement PR #18. The changed file was only `docs/ci-fast-gate-samples.md`; performance-sensitive paths were unchanged.
 
 | Sample | Run ID | Commit SHA | Fast-gate duration | Performance |
 | --- | ---: | --- | ---: | --- |
@@ -133,9 +133,11 @@ The three independent samples were triggered by docs-only commits on temporary m
 | 2 | [48100569677](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48100569677) | `b2b2317a276b2cf6dfc7e2bdb1d539bab97cf2a2` | 522s (8m42s) | skipped |
 | 3 | [48102533752](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48102533752) | `fc74436e0928f59a1837e7f29a36643ac91d3d5e` | 540s (9m00s) | skipped |
 
-**Measured median: 522s (8m42s), 42s above the 8-minute target.** All three runs passed the build, both real integration scenarios and the fast-gate. All six integration runners used `ubuntu-26.04`, image version `20261129.15.1`.
+Baseline median: **522s (8m42s)**, 42 seconds above the target.
 
-All six integration runners lacked `libegl-mesa0` and `mesa-vulkan-drivers`. Their baked-in APT indexes selected version `26.0.8-1ubuntu0.3`, but the corresponding archives returned HTTP 404 from the Ubuntu mirrors. A successful `apt-get update` refreshed the candidate to `26.2.4-1ubuntu1~26.04.1`; the subsequent install succeeded. No test or assertion was skipped.
+### Baseline dependency setup investigation
+
+All six baseline integration runners lacked `libegl-mesa0` and `mesa-vulkan-drivers`. Their baked-in APT indexes selected version `26.0.8-1ubuntu0.3`, but the corresponding archives returned HTTP 404 from Ubuntu mirrors. A successful `apt-get update` refreshed the candidate to `26.2.4-1ubuntu1~26.04.1`; the subsequent install succeeded. No test or assertion was skipped.
 
 The timestamps below are reconstructed from the six integration job logs. The package-check interval runs from the setup step start to its first output after the `dpkg-query` loop. The initial install ends at APT's `Unable to fetch some archives` error. Because the old `apt-get update -qq` emitted no normal output, its interval is bracketed from that error to the first package-list output of the retry install. The retry interval ends when the next smoke step starts.
 
@@ -150,9 +152,38 @@ The timestamps below are reconstructed from the six integration job logs. The pa
 
 The package check took 64–304ms; the first install attempt took 2.81–6.64s; the targeted part of the old fallback update took 3.55–5.56s. The dominant variable was the retry install: four runners completed it in 5.37–8.28s, while two took 78.54s and 98.19s. Those slow logs report 36.1MB fetched in 1m14s at 487kB/s and 34.6MB in 1m33s at 371kB/s. The retry also upgraded Mesa dependencies, including `mesa-libgallium` (12.4MB), in addition to the 23.1MB Vulkan driver archive.
 
-This isolates the cause: stale package indexes force a guaranteed failed install attempt, but the long-tail delay is the subsequent package transfer, not the package-presence check or index refresh. The six dependency steps took 12.21–110.70s (approximately 13–111s). The fast-gate samples above include all of this time; no setup time is subtracted.
+This isolates the cause: stale package indexes force a guaranteed failed install attempt, but the long-tail delay is the subsequent package transfer, not the package-presence check or index refresh. The six dependency steps took 12.21–110.70s (approximately 13–111s). The fast-gate samples include all of this time; no setup time is subtracted.
 
-The measured baseline median remains **522s (8m42s), 42s above target**.
+### Optimized fast-path samples
+
+The three independent samples were triggered by docs-only commits on temporary [measurement PR #19](https://github.com/yevgmaksimovvv/LootProxyServer/pull/19), based on `issue-15-ci-pipeline`. Only `docs/ci-fast-gate-measurements.md` changed. The warm-up run [#48144522255](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48144522255) populated the PR-scoped archive cache and is excluded from the sample.
+
+| Sample | Run ID | Commit SHA | Runner image | Fast-gate duration | Performance |
+| --- | ---: | --- | --- | ---: | --- |
+| 1 | [48146107658](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48146107658) | `434293fa0d1b0dd4254d05daf6f2c67cb878f4e3` | `ubuntu-26.04 / 20261129.15.1` | 446s (7m26s) | skipped |
+| 2 | [48147650886](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48147650886) | `af2ca877786f5f74620c243f54c960e7341bb72b` | `ubuntu-26.04 / 20261129.15.1` | 458s (7m38s) | skipped |
+| 3 | [48149248714](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48149248714) | `3fbf2145e3a5a8cece997af33c31654f13069ba2` | `ubuntu-26.04 / 20261129.15.1` | 456s (7m36s) | skipped |
+
+All three runs succeeded with `performance_required=false`, `performance: skipped`, and the same hosted-runner image version. Both integration jobs in every sample restored the same APT archive cache key; all six archive-cache checks were hits. The full fast-gate duration from the CI summary is used without subtracting dependency setup or substituting a core-path duration.
+
+The sorted durations are 446s, 456s and 458s. The measured median is therefore **456s (7m36s)**, 24 seconds below the 480-second target. Compared with the baseline median of 522s (8m42s), the measured improvement is **66 seconds**.
+
+### Optimized dependency setup timings
+
+The six integration jobs in the measured sample runs reported:
+
+| Operation | Measured range |
+| --- | ---: |
+| Package-presence check | 57–254ms |
+| Targeted Ubuntu index refresh | 3.20–5.79s |
+| Package-plan resolution | 0.93–1.19s |
+| Package installation | 5.16–11.96s |
+| Exact APT archive cache | 6/6 hits |
+| HTTP 404 / failed-install retry | 0/6 |
+
+There were no stale-index 404 responses and no second installation attempt in the measured runs. The cache removes repeated archive downloads, but package unpacking/configuration still takes 5–12 seconds; the targeted index refresh also remains part of every run. The cache stores only `/tmp/lootproxy-apt-archives/*.deb`, excluding APT's root-owned `lock` and `partial` entries.
+
+The temporary measurement PR #19 is closed without merging. Its run links and sample SHAs remain available above.
 
 ## References
 

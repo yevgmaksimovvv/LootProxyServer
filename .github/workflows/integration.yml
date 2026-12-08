@@ -19,6 +19,8 @@ on:
 permissions:
   contents: read
 
+cache-mode: write
+
 jobs:
   integration:
     runs-on: ubuntu-26.04

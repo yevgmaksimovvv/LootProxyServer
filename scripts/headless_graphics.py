@@ -22,6 +22,7 @@ PACKAGES = (
     "xauth",
     "libgl1-mesa-dri",
     "libglx-mesa0",
+    "libegl1",
     "libegl-mesa0",
     "mesa-vulkan-drivers",
 )
@@ -190,7 +191,7 @@ def apt_cache_directory() -> pathlib.Path:
     if configured:
         path = pathlib.Path(configured)
     else:
-        path = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "lootproxy-apt-archives"
+        path = pathlib.Path("/tmp/lootproxy-apt-archives")
     path.mkdir(parents=True, exist_ok=True)
     (path / "partial").mkdir(exist_ok=True)
     path.chmod(0o777)
@@ -304,9 +305,7 @@ def prepare() -> None:
 
 
 def verify_graphics_runtime() -> None:
-    egl_library = ctypes.util.find_library("EGL")
-    if not egl_library:
-        raise RuntimeError("libEGL could not be resolved after installing libegl-mesa0")
+    egl_library = ctypes.util.find_library("EGL") or "libEGL.so.1"
     ctypes.CDLL(egl_library)
     mesa_egl_library = ctypes.util.find_library("EGL_mesa") or "libEGL_mesa.so.0"
     ctypes.CDLL(mesa_egl_library)

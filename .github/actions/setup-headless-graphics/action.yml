@@ -7,22 +7,23 @@ runs:
       id: plan
       shell: bash
       env:
-        LOOTPROXY_APT_CACHE_DIR: ${{ runner.temp }}/lootproxy-apt-archives
+        LOOTPROXY_APT_CACHE_DIR: /tmp/lootproxy-apt-archives
       run: python3 scripts/headless_graphics.py prepare
 
     - name: Cache exact APT package archives
       id: apt-cache
       if: steps.plan.outputs.install_required == 'true'
       uses: actions/cache@v4
+      continue-on-error: true
       with:
-        path: ${{ runner.temp }}/lootproxy-apt-archives
+        path: /tmp/lootproxy-apt-archives
         key: headless-graphics-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache_key }}
 
     - name: Install headless graphics dependencies
       if: steps.plan.outputs.install_required == 'true'
       shell: bash
       env:
-        LOOTPROXY_APT_CACHE_DIR: ${{ runner.temp }}/lootproxy-apt-archives
+        LOOTPROXY_APT_CACHE_DIR: /tmp/lootproxy-apt-archives
         LOOTPROXY_MISSING_PACKAGES: ${{ steps.plan.outputs.missing_packages }}
         LOOTPROXY_APT_CACHE_HIT: ${{ steps.apt-cache.outputs.cache-hit }}
       run: python3 scripts/headless_graphics.py install

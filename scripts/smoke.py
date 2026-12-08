@@ -8,6 +8,7 @@ import time
 import urllib.request
 import hashlib
 import json
+import ctypes
 import shutil
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -196,9 +197,19 @@ if __name__ == "__main__":
         # Mesa lavapipe also provides a software Vulkan fallback.
         env.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEO_FORCE_EGL="1",
                    LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe", ALSOFT_DRIVERS="null")
+        try:
+            ctypes.CDLL("libEGL.so.1")
+            ctypes.CDLL("libEGL_mesa.so.0")
+        except OSError as error:
+            raise RuntimeError(
+                "The real client smoke test requires the EGL loader and Mesa EGL implementation"
+            ) from error
         drivers=sorted(pathlib.Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
-        if drivers:
-            env["VK_DRIVER_FILES"]=str(drivers[0])
+        if not drivers:
+            raise RuntimeError(
+                "The real client smoke test requires mesa-vulkan-drivers (Lavapipe ICD)"
+            )
+        env["VK_DRIVER_FILES"]=str(drivers[0])
         c,cl=launch("fabric-smoke",["xvfb-run","-a","-s",
             "-screen 0 1280x720x24 +extension GLX +render -noreset",
             "gradle","-p","integration/client","runClient","--build-cache","--stacktrace","--console=plain"],env=env)

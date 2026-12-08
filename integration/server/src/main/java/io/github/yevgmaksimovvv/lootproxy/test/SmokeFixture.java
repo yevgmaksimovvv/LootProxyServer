@@ -35,10 +35,10 @@ public final class SmokeFixture extends JavaPlugin {
             Files.delete(COMMAND);
             switch (command) {
                 case "disconnect" -> {
-                    if (getServer().getOnlinePlayers().size() != 1)
-                        throw new IllegalStateException("Expected one client to disconnect");
-                    getServer().getOnlinePlayers().forEach(player -> player.kickPlayer("Smoke phase complete"));
-                    getLogger().info("SMOKE FIXTURE: kicked client");
+                    var players = List.copyOf(getServer().getOnlinePlayers());
+                    if (players.isEmpty()) throw new IllegalStateException("No clients to disconnect");
+                    players.forEach(player -> player.kickPlayer("Smoke phase complete"));
+                    getLogger().info("SMOKE FIXTURE: kicked client(s): " + players.size());
                 }
                 case "reload" -> reloadResources();
                 case "fail" -> failRebuild();

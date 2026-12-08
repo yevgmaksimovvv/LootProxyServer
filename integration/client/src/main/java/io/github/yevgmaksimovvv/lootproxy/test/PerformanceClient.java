@@ -25,6 +25,31 @@ final class PerformanceClient {
     private CompletableFuture<byte[]> pending;
     private long started;
     private int attempts;
+    private String phase = "";
+    private boolean initialLogged;
+
+    void reset(String phase) {
+        this.phase = phase;
+        initialLogged = false;
+        pending = null;
+        attempts = 0;
+    }
+
+    void observeInitial(String currentPhase) {
+        if (initialLogged || !phase.equals(currentPhase)) return;
+        try {
+            var promise = activePromise();
+            if (!promise.isDone() || promise.isCompletedExceptionally()) return;
+            byte[] data = promise.join();
+            if (data.length == 0) throw new IllegalStateException("Initial ALI snapshot is empty");
+            String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+            LOG.info("PERF INITIAL DATA {} {} {} {}", phase, System.currentTimeMillis(), data.length, digest);
+            initialLogged = true;
+        } catch (Exception e) {
+            LOG.error("SMOKE FIXTURE FAILURE: initial ALI data probe", e);
+            throw new IllegalStateException(e);
+        }
+    }
 
     void tick(Minecraft client) {
         try {
@@ -66,12 +91,18 @@ final class PerformanceClient {
     private void request() throws ReflectiveOperationException {
         var registry = PluginManager.getInstance().clientRegistry;
         registry.clearReceivedData();
-        var field = CoreClientRegistry.class.getDeclaredField("activeDataPromise");
-        field.setAccessible(true);
-        pending = ((AtomicReference<CompletableFuture<byte[]>>) field.get(registry)).get();
+        pending = activePromise();
         started = System.currentTimeMillis();
         attempts++;
         LOG.info("PERF SEND {} {}", started, attempts);
         AbstractClient.INSTANCE.sendLootDataToPlayer(new RequestLootDataMessage());
+    }
+
+    @SuppressWarnings("unchecked")
+    private CompletableFuture<byte[]> activePromise() throws ReflectiveOperationException {
+        var field = CoreClientRegistry.class.getDeclaredField("activeDataPromise");
+        field.setAccessible(true);
+        return ((AtomicReference<CompletableFuture<byte[]>>) field.get(
+                PluginManager.getInstance().clientRegistry)).get();
     }
 }

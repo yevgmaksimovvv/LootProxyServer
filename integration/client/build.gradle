@@ -23,5 +23,5 @@ if (providers.gradleProperty('benchmarkUsername').isPresent()) {
     loom.runs.named('client') {
         programArguments.addAll('--username', providers.gradleProperty('benchmarkUsername').get())
     }
-    tasks.named('runClient') { minHeapSize = '512m'; maxHeapSize = '2g' }
+    tasks.named('runClient') { minHeapSize = '384m'; maxHeapSize = '1g' }
 }

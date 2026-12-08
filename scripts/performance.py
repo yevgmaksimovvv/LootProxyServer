@@ -17,7 +17,9 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "performance-results"
 WORK = ROOT / "performance-work"
-OUT.mkdir(exist_ok=True)
+if OUT.exists():
+    shutil.rmtree(OUT)
+OUT.mkdir()
 if WORK.exists():
     shutil.rmtree(WORK)
 WORK.mkdir()
@@ -30,10 +32,10 @@ STEADY_SECONDS = 15
 EXTRA_TABLES = 1536
 SEED = 10
 SNAPSHOT = r"Native ALI snapshot ready: (\d+) compressed bytes, (\d+) chunks, (\d+) ms"
-COMPLETE = r"PERF COMPLETE (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) (\d+)"
 children = []
 results = []
 network = {}
+CLIENT_NAMES = tuple(f"Perf{i:02d}" for i in range(1, 11))
 
 
 def now():
@@ -181,6 +183,38 @@ def start_server(directory, label, enabled):
     return proc, log, process_start
 
 
+def measure_vanilla_snapshot():
+    directory = WORK / "vanilla"
+    if directory.exists():
+        shutil.rmtree(directory)
+    shutil.copytree(smoke.server, directory)
+    datapack = directory / "world" / "datapacks" / "lootproxy-smoke"
+    if datapack.exists():
+        shutil.rmtree(datapack)
+    properties = directory / "server.properties"
+    contents = properties.read_text()
+    expected = "initial-enabled-packs=vanilla,file/lootproxy-smoke"
+    if expected not in contents:
+        raise RuntimeError("Vanilla fixture could not disable the smoke datapack")
+    properties.write_text(contents.replace(expected, "initial-enabled-packs=vanilla") + "level-seed=10\n")
+    shutil.copy2(ROOT / "native/build/smoke-fixture/LootProxySmokeFixture.jar",
+                 directory / "plugins")
+    proc, log, _ = start_server(directory, "vanilla-snapshot", True)
+    try:
+        _, version, snapshot, _ = wait_ready(proc, log, True)
+        if snapshot is None:
+            raise RuntimeError("Vanilla ALI snapshot was not published")
+        stop(proc, server=True)
+        result = {"paper": version, "compressed_bytes": snapshot[0],
+                  "chunks": snapshot[1], "build_ms": snapshot[2],
+                  "custom_datapack": False}
+        save("snapshot-sizes.json", {"vanilla": result})
+        return result
+    finally:
+        if proc.poll() is None:
+            stop(proc, server=True)
+
+
 def prepare_world():
     # Warm Paper's launcher, create the flat world once, then use an identical on-disk clone.
     directory = smoke.server
@@ -198,7 +232,7 @@ def prepare_world():
 
 
 def client_project(name):
-    # Independent game directories, Gradle project caches, and unique offline usernames.
+    # Independent game directories and offline usernames; keep software rendering inexpensive.
     source = ROOT / "integration/client"
     target = ROOT / "integration" / ("perf-" + name)
     if target.exists():
@@ -211,10 +245,17 @@ def client_project(name):
         else:
             shutil.copy2(path, target / entry)
     shutil.copytree(smoke.client, target / "run")
+    options = target / "run" / "options.txt"
+    contents = options.read_text()
+    contents = re.sub(r"(?m)^maxFps:\d+$", "maxFps:10", contents)
+    contents = re.sub(r"(?m)^renderDistance:\d+$", "renderDistance:2", contents)
+    contents = re.sub(r"(?m)^simulationDistance:\d+$", "simulationDistance:2", contents)
+    options.write_text(contents)
     return target
 
 
-def client_start(project, name):
+def client_launch(name):
+    project = client_project(name)
     env = os.environ.copy()
     env.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEO_FORCE_EGL="1", LIBGL_ALWAYS_SOFTWARE="1",
                GALLIUM_DRIVER="llvmpipe", ALSOFT_DRIVERS="null")
@@ -222,42 +263,80 @@ def client_start(project, name):
     if drivers:
         env["VK_DRIVER_FILES"] = str(drivers[0])
     log = OUT / (name + ".log")
-    proc = launch(["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 +extension GLX +render -noreset",
+    proc = launch(["xvfb-run", "-a", "-s", "-screen 0 640x480x24 +extension GLX +render -noreset",
                    "gradle", "-p", str(project), "runClient", "-PbenchmarkUsername=" + name,
                    "--no-daemon", "--console=plain"], ROOT, log, env)
-    await_log(proc, log, r"SMOKE: initialized explicit client driver", 240)
-    smoke.signal_file(project / "run/lootproxy-phase.txt", "initial")
-    await_log(proc, log, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180)
     return proc, log, project
 
 
-def transfers(clients, label, server_log):
-    # All clients are already logged in and verified through JEI. Synchronize an additional
-    # original ALI request after the server's 10-second cooldown has expired.
-    time.sleep(12)
-    start = now() + 2500
+def initial_sync_wave(clients, phase, server_log):
     offsets = [log.stat().st_size for _, log, _ in clients]
     server_offset = server_log.stat().st_size
     for _, _, project in clients:
-        smoke.signal_file(project / "run/performance-request.txt", str(start))
+        smoke.signal_file(project / "run/lootproxy-phase.txt", phase)
+
     measurements = []
     for (proc, log, project), offset in zip(clients, offsets):
-        match = await_log(proc, log, COMPLETE, 110, offset)
-        a, b, attempts, size, digest, entries = match.groups()
-        sends = re.findall(r"PERF SEND (\d+) (\d+)", log.read_bytes()[offset:].decode(errors="replace"))
-        measurements.append({"client": project.name, "first_send_ms": int(sends[0][0]),
-                             "last_send_ms": int(a), "complete_ms": int(b),
-                             "attempts": int(attempts), "bytes": int(size), "sha256": digest,
-                             "decoded_loot_entries": int(entries), "sends": sends,
-                             "completion_seconds": (int(b) - int(sends[0][0])) / 1000})
-    requests = re.findall(r"PERF REQUEST (\S+) (\d+)", server_log.read_bytes()[server_offset:].decode(errors="replace"))
-    if len(set(m["sha256"] for m in measurements)) != 1:
-        raise RuntimeError("Clients received different snapshots")
-    if len(set(name for name, _ in requests)) != len(clients):
-        raise RuntimeError(f"Missing real network requests: {requests}")
-    network[label] = {"clients": measurements, "server_requests": requests}
-    save("network.json", network)
-    return min(m["first_send_ms"] for m in measurements), max(m["complete_ms"] for m in measurements)
+        data = await_log(proc, log, rf"PERF INITIAL DATA {phase} (\d+) (\d+) ([0-9a-f]{{64}})", 240, offset)
+        ready = await_log(proc, log, rf"PERF INITIAL READY {phase} (\d+)", 240, offset)
+        await_log(proc, log, rf"NATIVE SMOKE PASS: ALI JEI parity fixtures \[{re.escape(phase)}\]", 240, offset)
+        await_log(proc, log, r"Finished receiving data", 240, offset)
+        content = log.read_bytes()[offset:].decode(errors="replace")
+        attempts = re.findall(r"Data not ready\. Requesting data from server \(Attempt ([123])/3\)", content)
+        timeouts = re.findall(r"Timeout while waiting for server data", content)
+        measurements.append({
+            "client": project.name.removeprefix("perf-"),
+            "data_ms": int(data[1]), "ready_ms": int(ready[1]),
+            "bytes": int(data[2]), "sha256": data[3],
+            "request_attempts": len(attempts), "timeouts": len(timeouts)
+        })
+
+    requests = re.findall(r"PERF REQUEST (\S+) (\d+)",
+                          server_log.read_bytes()[server_offset:].decode(errors="replace"))
+    first_requests = {}
+    for player, timestamp in requests:
+        first_requests.setdefault(player, int(timestamp))
+    expected = {item["client"] for item in measurements}
+    if set(first_requests) != expected:
+        raise RuntimeError(f"Missing initial requests in {phase}: {requests}")
+
+    for item in measurements:
+        item["request_ms"] = first_requests[item["client"]]
+        item["transfer_ms"] = item["data_ms"] - item["request_ms"]
+        item["jei_ready_ms"] = item["ready_ms"] - item["request_ms"]
+        item["client_registration_ms"] = item["ready_ms"] - item["data_ms"]
+        if item["transfer_ms"] < 0 or item["client_registration_ms"] < 0:
+            raise RuntimeError(f"Client timestamps are out of order in {phase}: {item}")
+    request_times = list(first_requests.values())
+    data_times = [item["data_ms"] for item in measurements]
+    ready_times = [item["ready_ms"] for item in measurements]
+    transfer_times = [item["transfer_ms"] for item in measurements]
+    hashes = {item["sha256"] for item in measurements}
+    sizes = {item["bytes"] for item in measurements}
+    if len(hashes) != 1 or len(sizes) != 1:
+        raise RuntimeError(f"Clients received different snapshot data in {phase}")
+    result = {
+        "concurrent_clients": len(clients),
+        "clients": measurements,
+        "server_requests": requests,
+        "request_spread_ms": max(request_times) - min(request_times),
+        "data_completion_spread_ms": max(data_times) - min(data_times),
+        "jei_ready_spread_ms": max(ready_times) - min(ready_times),
+        "median_transfer_ms": statistics.median(transfer_times),
+        "max_transfer_ms": max(transfer_times),
+        "median_jei_ready_ms": statistics.median(item["jei_ready_ms"] for item in measurements),
+        "retry_count": sum(item["timeouts"] for item in measurements)
+    }
+    return (min(request_times), max(ready_times)), result
+
+
+def disconnect_clients(clients, phase, server_proc, server_dir, server_log):
+    server_offset = server_log.stat().st_size
+    offsets = [log.stat().st_size for _, log, _ in clients]
+    smoke.signal_file(server_dir / "lootproxy-command.txt", "disconnect")
+    await_log(server_proc, server_log, r"SMOKE FIXTURE: kicked client", 60, server_offset)
+    for (proc, log, _), offset in zip(clients, offsets):
+        await_log(proc, log, rf"SMOKE: disconnected after assertions \[{re.escape(phase)}\]", 60, offset)
 
 
 def run_trial(template, label, enabled, with_clients=False):
@@ -294,13 +373,24 @@ def run_trial(template, label, enabled, with_clients=False):
         time.sleep(2)
         gc_end = now()
         if with_clients:
-            for name in ("PerfAlpha", "PerfBeta"):
-                clients.append(client_start(client_project(name), name))
-            phases["two_client_idle"] = (now(), now() + STEADY_SECONDS * 1000)
-            time.sleep(STEADY_SECONDS)
-            phases["single_transfer"] = transfers(clients[:1], "single", log)
-            phases["two_transfers"] = transfers(clients, "overlap", log)
-            time.sleep(2)
+            for count in (1, 2, 5, 10):
+                new_clients = []
+                for name in CLIENT_NAMES[len(clients):count]:
+                    client = client_launch(name)
+                    clients.append(client)
+                    new_clients.append(client)
+                for client, client_log, _ in new_clients:
+                    await_log(client, client_log, r"SMOKE: initialized explicit client driver", 240)
+                phase = f"initial-{count}"
+                bounds, measurements = initial_sync_wave(clients[:count], phase, log)
+                phases[f"initial_sync_{count}"] = bounds
+                network[f"clients_{count}"] = measurements
+                save("network.json", network)
+                if count == 10:
+                    phases["ten_client_idle"] = (now(), now() + STEADY_SECONDS * 1000)
+                    time.sleep(STEADY_SECONDS)
+                disconnect_clients(clients[:count], phase, proc, directory, log)
+                time.sleep(2)
         for client, _, _ in clients:
             stop(client)
         clients.clear()
@@ -335,14 +425,20 @@ def run_trial(template, label, enabled, with_clients=False):
     save("trials.json", results)
     print(json.dumps(metrics), flush=True)
     if with_clients:
-        # Sampling at tick end directly witnesses two active queue entries, not just overlapping log times.
-        if metrics["windows"]["two_transfers"]["max_active_transfers"] < 2:
-            raise RuntimeError("Two real transfers did not overlap in the actual server queue")
-        if len({client["sha256"] for group in network.values() for client in group["clients"]}) != 1:
-            raise RuntimeError("Single and concurrent requests received different snapshots")
-        for group in network.values():
+        all_hashes = set()
+        for count in (1, 2, 5, 10):
+            group = network[f"clients_{count}"]
+            phase = metrics["windows"][f"initial_sync_{count}"]
+            if phase["max_active_transfers"] < count:
+                raise RuntimeError(f"{count} initial ALI transfers did not overlap in the server queue")
+            hashes = {client["sha256"] for client in group["clients"]}
+            if len(hashes) != 1:
+                raise RuntimeError(f"{count} clients received different snapshot hashes")
+            all_hashes.update(hashes)
             if any(client["bytes"] != reloaded[0] for client in group["clients"]):
                 raise RuntimeError("Received size differs from published snapshot")
+        if len(all_hashes) != 1:
+            raise RuntimeError("Initial sync waves received different snapshots")
 
 
 def report():
@@ -371,17 +467,40 @@ def report():
         lines.append(f"| {label} | {fmt(baseline)} | {fmt(enabled)} |")
     for r in enabled:
         lines.append(f"\n{r['trial']} snapshot startup / reload (bytes, chunks, ms): {r['snapshot_startup_bytes_chunks_ms']} / {r['snapshot_reload_bytes_chunks_ms']}")
-    final = next(r for r in enabled if "two_transfers" in r["windows"])
-    lines.append("\nTransfer phase metrics (single trial; no external load):")
-    for phase in ("two_client_idle", "single_transfer", "two_transfers"):
-        lines.append(f"\n- {phase}: {json.dumps(final['windows'][phase])}")
-    for group, values in network.items():
-        lines.append(f"\n{group}: " + ", ".join(f"{r['client']}: {r['completion_seconds']:.3f}s, {r['attempts']} attempt(s), {r['bytes']} bytes" for r in values["clients"]))
+    final = next(r for r in enabled if "initial_sync_10" in r["windows"])
+    sizes = json.loads((OUT / "snapshot-sizes.json").read_text())
     small = re.search(SNAPSHOT, (ROOT / "paper-smoke.log").read_text())
-    if small:
-        lines.append(f"\nOrdinary smoke fixture: {small[1]} bytes, {small[2]} chunks (different launch configuration; size comparison only).")
+    if not small:
+        raise RuntimeError("Missing ordinary datapack smoke snapshot measurement")
+    integration = {"compressed_bytes": int(small[1]), "chunks": int(small[2]), "build_ms": int(small[3])}
+    expanded = [r["snapshot_startup_bytes_chunks_ms"] for r in enabled]
+    sizes["ordinary_integration"] = integration
+    sizes["expanded_synthetic"] = {
+        "compressed_bytes_min": min(v[0] for v in expanded),
+        "compressed_bytes_max": max(v[0] for v in expanded),
+        "chunks_min": min(v[1] for v in expanded),
+        "chunks_max": max(v[1] for v in expanded),
+        "build_ms_min": min(v[2] for v in expanded),
+        "build_ms_max": max(v[2] for v in expanded)
+    }
+    save("snapshot-sizes.json", sizes)
+    lines.append("\nSnapshot sizes (compressed bytes; vanilla and integration fixtures are separate worlds):")
+    lines.append(f"\n- Vanilla-only registry: {sizes['vanilla']['compressed_bytes']} bytes, {sizes['vanilla']['chunks']} chunks, {sizes['vanilla']['build_ms']} ms.")
+    lines.append(f"\n- Ordinary datapack/integration fixture: {integration['compressed_bytes']} bytes, {integration['chunks']} chunks, {integration['build_ms']} ms.")
+    lines.append(f"\n- Expanded synthetic fixture (1,536 additional tables): {sizes['expanded_synthetic']['compressed_bytes_min']}–{sizes['expanded_synthetic']['compressed_bytes_max']} bytes, {sizes['expanded_synthetic']['chunks_min']}–{sizes['expanded_synthetic']['chunks_max']} chunks, {sizes['expanded_synthetic']['build_ms_min']}–{sizes['expanded_synthetic']['build_ms_max']} ms.")
+    lines.append("\nOriginal ALI/ACI + JEI initial synchronization by concurrency level:")
+    lines.append("\n| Clients | Request skew | Median transfer | Max transfer | Data completion spread | Median JEI-ready | Timeouts/retries | Queue peak | TPS | p95 MSPT | Server RSS median |")
+    lines.append("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for count in (1, 2, 5, 10):
+        group = network[f"clients_{count}"]
+        phase = final["windows"][f"initial_sync_{count}"]
+        rss = phase["rss_kib"]["median"] if phase["rss_kib"] else None
+        rss_text = f"{rss:.0f} KiB" if rss is not None else "n/a"
+        lines.append(f"| {count} | {group['request_spread_ms']} ms | {group['median_transfer_ms']} ms | {group['max_transfer_ms']} ms | {group['data_completion_spread_ms']} ms | {group['median_jei_ready_ms']} ms | {group['retry_count']} | {phase['max_active_transfers']} | {phase['observed_tps']:.2f} | {phase['mspt']['p95']:.3f} ms | {rss_text} |")
+    ten_window = final["windows"]["ten_client_idle"]
+    lines.append(f"\nTen-client idle window: TPS {ten_window['observed_tps']:.2f}, median MSPT {ten_window['mspt']['median']:.3f}, p95 MSPT {ten_window['mspt']['p95']:.3f}, median heap {ten_window['heap_used_bytes']['median']:.0f} B, median server RSS {ten_window['rss_kib']['median']:.0f} KiB.")
     delta = statistics.median(r["reload_ready_ms"] for r in enabled) - statistics.median(r["reload_ready_ms"] for r in baseline)
-    lines.append(f"\nObserved median reload-to-ready difference: {delta:.0f} ms. Investigate snapshot rebuild on the tick thread if this overhead exceeds the deployment\'s reload budget. The network envelope is limited to the tested fixture and two original clients; larger simulations can exceed the upstream timeout.")
+    lines.append(f"\nObserved median reload-to-ready difference: {delta:.0f} ms. Investigate snapshot rebuild on the tick thread if this overhead exceeds the deployment\'s reload budget. Concurrent measurements use original clients on loopback; the 16 MiB boundary is queue-only and does not establish a supported production capacity.")
     lines.append("\nSee docs/performance.md for methodology and limitations.")
     (OUT / "report.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines), flush=True)
@@ -399,11 +518,13 @@ try:
         "upstream": output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
         "java": output(["java", "-version"]), "gradle": output(["gradle", "--version"]),
         "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
-        "java_flags": JAVA_FLAGS, "client_heap": "512m/2g", "extra_tables": EXTRA_TABLES,
+        "java_flags": JAVA_FLAGS, "client_heap": "384m/1g", "concurrent_original_clients": len(CLIENT_NAMES),
+        "concurrency_levels": [1, 2, 5, 10], "extra_tables": EXTRA_TABLES,
         "fixture_sha256": digest, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
         "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
         "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",
         "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2})
+    measure_vanilla_snapshot()
     template = prepare_world()
     for i in range(TRIALS):
         # Counterbalance order to reduce systematic warm-cache bias.
@@ -419,7 +540,7 @@ finally:
             except ProcessLookupError:
                 pass
             child.wait(timeout=10)
-    for name in ("PerfAlpha", "PerfBeta"):
+    for name in CLIENT_NAMES:
         directory = ROOT / "integration" / ("perf-" + name)
         if directory.exists():
             shutil.rmtree(directory)

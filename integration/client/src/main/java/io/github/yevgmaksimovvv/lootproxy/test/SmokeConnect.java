@@ -26,6 +26,7 @@ public final class SmokeConnect implements ClientModInitializer {
         LOG.info("SMOKE: initialized explicit client driver");
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             joined = true;
+            performance.reset(phase);
             LOG.info("SMOKE: joined isolated Paper [{}]", phase);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -54,6 +55,7 @@ public final class SmokeConnect implements ClientModInitializer {
             }
             if (joined && passed) performance.tick(client);
             if (joined && !passed) {
+                if (!"unavailable".equals(phase)) performance.observeInitial(phase);
                 if ("unavailable".equals(phase)) {
                     if (JeiProbe.verifyUnavailable()) {
                         passed = true;
@@ -61,6 +63,7 @@ public final class SmokeConnect implements ClientModInitializer {
                     }
                 } else if (JeiProbe.verify("reload".equals(phase) || "recovery".equals(phase))) {
                     passed = true;
+                    LOG.info("PERF INITIAL READY {} {}", phase, System.currentTimeMillis());
                     LOG.info("NATIVE SMOKE PASS: ALI JEI parity fixtures [{}]", phase);
                 }
             }

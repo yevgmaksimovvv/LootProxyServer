@@ -17,9 +17,9 @@ class TransferCapacityTest {
     void sharedBudgetAndRoundRobinAtRepresentativeSizes() {
         // Independent expected chunk/frame and tick counts (24 KiB data, two control frames).
         for (int[] scenario : List.of(
-                new int[]{45, 1, 12}, new int[]{45, 5, 57}, new int[]{45, 10, 113},
-                new int[]{344, 1, 86}, new int[]{344, 5, 430}, new int[]{344, 10, 860},
-                new int[]{685, 1, 172}, new int[]{685, 5, 857}, new int[]{685, 10, 1713})) {
+                new int[]{45, 1, 12}, new int[]{45, 2, 23}, new int[]{45, 5, 57}, new int[]{45, 10, 113},
+                new int[]{344, 1, 86}, new int[]{344, 2, 172}, new int[]{344, 5, 430}, new int[]{344, 10, 860},
+                new int[]{685, 1, 172}, new int[]{685, 2, 343}, new int[]{685, 5, 857}, new int[]{685, 10, 1713})) {
             int frames = scenario[0], clients = scenario[1], ticks = scenario[2];
             var queue = new TransferQueue<Integer>();
             var shared = IntStream.range(0, frames).boxed().toList();
@@ -42,6 +42,8 @@ class TransferCapacityTest {
             }
             assertTrue(Arrays.stream(received).allMatch(n -> n == frames));
             assertEquals(ticks, Arrays.stream(completed).max().orElseThrow());
+            if (frames == 685 && clients == 2)
+                assertTrue(ticks < 600, "Two near-limit clients must finish before the upstream 30-second deadline");
             queue.sendTick((client, frame) -> fail("unexpected extra frame"));
             System.out.printf("CAPACITY frames=%d clients=%d ticks=%d completion=%s%n",
                     frames, clients, ticks, Arrays.toString(completed));
@@ -71,23 +73,27 @@ class TransferCapacityTest {
 
     @Test
     void synchronizedThirtySecondRetriesCanPreventCompletionAtNearLimit() {
-        var queue = new TransferQueue<Integer>();
         var frames = IntStream.range(0, 685).boxed().toList();
-        var starts = new ArrayList<UUID>();
-        for (int attempt = 0; attempt < 3; attempt++) {
-            for (int i = 0; i < 5; i++) queue.request(id(i), frames, attempt * 600 * TICK_NANOS);
-            int[] counts = new int[5];
-            for (int tick = 0; tick < 600; tick++) {
-                queue.sendTick((client, frame) -> {
-                    int i = (int) client.getLeastSignificantBits();
-                    assertEquals(counts[i]++, frame.intValue());
-                    if (frame == 0) starts.add(client);
-                    return true;
-                });
+        for (int clients : List.of(5, 10)) {
+            var queue = new TransferQueue<Integer>();
+            var starts = new ArrayList<UUID>();
+            int expectedPerAttempt = 2400 / clients;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                for (int i = 0; i < clients; i++)
+                    queue.request(id(i), frames, attempt * 600 * TICK_NANOS);
+                int[] counts = new int[clients];
+                for (int tick = 0; tick < 600; tick++) {
+                    queue.sendTick((client, frame) -> {
+                        int i = (int) client.getLeastSignificantBits();
+                        assertEquals(counts[i]++, frame.intValue());
+                        if (frame == 0) starts.add(client);
+                        return true;
+                    });
+                }
+                assertArrayEquals(IntStream.range(0, clients).map(i -> expectedPerAttempt).toArray(), counts);
             }
-            assertArrayEquals(new int[]{480, 480, 480, 480, 480}, counts);
+            assertEquals(clients * 3, starts.size());
         }
-        assertEquals(15, starts.size());
     }
 
     private static UUID id(int i) {

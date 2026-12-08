@@ -19,10 +19,9 @@ on:
 permissions:
   contents: read
 
-cache-mode: write
-
 jobs:
   integration:
+    cache-mode: write
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:

@@ -64,6 +64,7 @@ jobs:
       artifact_name: LootProxyServer-build
 
   integration-happy-path:
+    cache-mode: write
     needs: [changes, build]
     uses: ./.github/workflows/integration.yml
     with:
@@ -72,6 +73,7 @@ jobs:
       scenario: happy-path
 
   integration-failure-recovery:
+    cache-mode: write
     needs: [changes, build]
     uses: ./.github/workflows/integration.yml
     with:
@@ -80,6 +82,7 @@ jobs:
       scenario: failure-recovery
 
   performance:
+    cache-mode: write
     needs: [changes, build]
     if: needs.changes.outputs.performance_required == 'true'
     uses: ./.github/workflows/performance-run.yml

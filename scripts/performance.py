@@ -62,9 +62,9 @@ def download_paper():
     return path
 
 
-def extra_fixture():
+def extra_fixture(pack=smoke.pack):
     rng = random.Random(SEED)
-    directory = smoke.pack / "data/lootproxy_perf/loot_table/chests"
+    directory = pack / "data/lootproxy_perf/loot_table/chests"
     directory.mkdir(parents=True)
     items = ["diamond", "emerald", "iron_ingot", "gold_ingot", "amethyst_shard",
              "echo_shard", "nether_star", "prismarine_shard", "bone", "bread",
@@ -78,9 +78,9 @@ def extra_fixture():
         table = {"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": entries}]}
         (directory / ("perf_" + suffix + ".json")).write_text(json.dumps(table))
     digest = hashlib.sha256()
-    for path in sorted(smoke.pack.rglob("*")):
+    for path in sorted(pack.rglob("*")):
         if path.is_file():
-            digest.update(str(path.relative_to(smoke.pack)).encode())
+            digest.update(str(path.relative_to(pack)).encode())
             digest.update(path.read_bytes())
     return digest.hexdigest()
 
@@ -345,6 +345,27 @@ def disconnect_clients(clients, phase, server_proc, server_dir, server_log):
         await_log(proc, log, rf"SMOKE: disconnected after assertions \[{re.escape(phase)}\]", 60, offset)
 
 
+def synchronize_clients(clients, fixture, server_proc, server_dir, server_log, phases, idle_after=False):
+    for count in (1, 2, 5, 10):
+        new_clients = []
+        for name in CLIENT_NAMES[len(clients):count]:
+            client = client_launch(name)
+            clients.append(client)
+            new_clients.append(client)
+        for client, client_log, _ in new_clients:
+            await_log(client, client_log, r"SMOKE: initialized explicit client driver", 240)
+        phase = f"{fixture}-{count}"
+        bounds, measurements = initial_sync_wave(clients[:count], phase, server_log)
+        phases[f"{fixture}_sync_{count}"] = bounds
+        network[f"{fixture}_clients_{count}"] = measurements
+        save("network.json", network)
+        if idle_after and count == 10:
+            phases["ten_client_idle"] = (now(), now() + STEADY_SECONDS * 1000)
+            time.sleep(STEADY_SECONDS)
+        disconnect_clients(clients[:count], phase, server_proc, server_dir, server_log)
+        time.sleep(2)
+
+
 def run_trial(template, label, enabled, with_clients=False):
     directory = WORK / "trial"
     if directory.exists():
@@ -359,6 +380,8 @@ def run_trial(template, label, enabled, with_clients=False):
     monitor.start()
     clients = []
     phases = {}
+    expanded_snapshot = None
+    fixture_digest = None
     try:
         startup, version, snapshot, ready = wait_ready(proc, log, enabled)
         time.sleep(5)
@@ -379,24 +402,21 @@ def run_trial(template, label, enabled, with_clients=False):
         time.sleep(2)
         gc_end = now()
         if with_clients:
-            for count in (1, 2, 5, 10):
-                new_clients = []
-                for name in CLIENT_NAMES[len(clients):count]:
-                    client = client_launch(name)
-                    clients.append(client)
-                    new_clients.append(client)
-                for client, client_log, _ in new_clients:
-                    await_log(client, client_log, r"SMOKE: initialized explicit client driver", 240)
-                phase = f"initial-{count}"
-                bounds, measurements = initial_sync_wave(clients[:count], phase, log)
-                phases[f"initial_sync_{count}"] = bounds
-                network[f"clients_{count}"] = measurements
-                save("network.json", network)
-                if count == 10:
-                    phases["ten_client_idle"] = (now(), now() + STEADY_SECONDS * 1000)
-                    time.sleep(STEADY_SECONDS)
-                disconnect_clients(clients[:count], phase, proc, directory, log)
-                time.sleep(2)
+            # First measure the ordinary integration datapack at every concurrency level.
+            synchronize_clients(clients, "ordinary", proc, directory, log, phases)
+
+            # Add the synthetic tables to the live datapack and reload the real server registry.
+            fixture_digest = extra_fixture(directory / "world" / "datapacks" / "lootproxy-smoke")
+            expanded_reload_start = now()
+            expanded_offset = log.stat().st_size
+            smoke.signal_file(directory / "lootproxy-command.txt", "reload")
+            expanded_snapshot_match = await_log(proc, log, SNAPSHOT, 240, expanded_offset)
+            expanded_ready = await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 240, expanded_offset)
+            expanded_snapshot = list(map(int, expanded_snapshot_match.groups()))
+            phases["expanded_fixture_reload"] = (expanded_reload_start, int(expanded_ready[1]))
+
+            # Reuse the same original clients after logout cleared each upstream data receiver.
+            synchronize_clients(clients, "expanded", proc, directory, log, phases, idle_after=True)
         for client, _, _ in clients:
             stop(client)
         clients.clear()
@@ -425,26 +445,31 @@ def run_trial(template, label, enabled, with_clients=False):
                "post_gc_used_heap_bytes": gc_heap, "post_gc_rss_kib": gc_rss,
                "sampled_peak_heap_bytes": max(r[3] for r in ticks),
                "snapshot_reload_bytes_chunks_ms": reloaded,
+               "snapshot_expanded_bytes_chunks_ms": expanded_snapshot,
+               "fixture_sha256": fixture_digest,
                "process_peak_rss_kib": max(r[2] for r in rss),
                "windows": {name: window(ticks, rss, *bounds) for name, bounds in phases.items()}}
     results.append(metrics)
     save("trials.json", results)
     print(json.dumps(metrics), flush=True)
     if with_clients:
-        all_hashes = set()
-        for count in (1, 2, 5, 10):
-            group = network[f"clients_{count}"]
-            phase = metrics["windows"][f"initial_sync_{count}"]
-            if phase["max_active_transfers"] < count:
-                raise RuntimeError(f"{count} initial ALI transfers did not overlap in the server queue")
-            hashes = {client["sha256"] for client in group["clients"]}
-            if len(hashes) != 1:
-                raise RuntimeError(f"{count} clients received different snapshot hashes")
-            all_hashes.update(hashes)
-            if any(client["bytes"] != reloaded[0] for client in group["clients"]):
-                raise RuntimeError("Received size differs from published snapshot")
-        if len(all_hashes) != 1:
-            raise RuntimeError("Initial sync waves received different snapshots")
+        for fixture, expected_snapshot in (("ordinary", reloaded), ("expanded", expanded_snapshot)):
+            fixture_hashes = set()
+            if expected_snapshot is None:
+                raise RuntimeError(f"Missing published {fixture} snapshot")
+            for count in (1, 2, 5, 10):
+                group = network[f"{fixture}_clients_{count}"]
+                phase = metrics["windows"][f"{fixture}_sync_{count}"]
+                if phase["max_active_transfers"] < count:
+                    raise RuntimeError(f"{fixture}: {count} ALI transfers did not overlap in the server queue")
+                hashes = {client["sha256"] for client in group["clients"]}
+                if len(hashes) != 1:
+                    raise RuntimeError(f"{fixture}: {count} clients received different snapshot hashes")
+                fixture_hashes.update(hashes)
+                if any(client["bytes"] != expected_snapshot[0] for client in group["clients"]):
+                    raise RuntimeError(f"{fixture}: received size differs from published snapshot")
+            if len(fixture_hashes) != 1:
+                raise RuntimeError(f"{fixture}: synchronization waves received different snapshots")
 
 
 def report():
@@ -473,38 +498,40 @@ def report():
         lines.append(f"| {label} | {fmt(baseline)} | {fmt(enabled)} |")
     for r in enabled:
         lines.append(f"\n{r['trial']} snapshot startup / reload (bytes, chunks, ms): {r['snapshot_startup_bytes_chunks_ms']} / {r['snapshot_reload_bytes_chunks_ms']}")
-    final = next(r for r in enabled if "initial_sync_10" in r["windows"])
+    final = next(r for r in enabled if r["snapshot_expanded_bytes_chunks_ms"] is not None)
     sizes = json.loads((OUT / "snapshot-sizes.json").read_text())
     small = re.search(SNAPSHOT, (ROOT / "paper-smoke.log").read_text())
     if not small:
         raise RuntimeError("Missing ordinary datapack smoke snapshot measurement")
     integration = {"compressed_bytes": int(small[1]), "chunks": int(small[2]), "build_ms": int(small[3])}
-    expanded = [r["snapshot_startup_bytes_chunks_ms"] for r in enabled]
-    sizes["ordinary_integration"] = integration
+    ordinary_snapshot = final["snapshot_startup_bytes_chunks_ms"]
+    expanded_snapshot = final["snapshot_expanded_bytes_chunks_ms"]
+    sizes["ordinary_integration"] = {
+        "compressed_bytes": ordinary_snapshot[0], "chunks": ordinary_snapshot[1],
+        "build_ms": ordinary_snapshot[2], "smoke_run": integration
+    }
     sizes["expanded_synthetic"] = {
-        "compressed_bytes_min": min(v[0] for v in expanded),
-        "compressed_bytes_max": max(v[0] for v in expanded),
-        "chunks_min": min(v[1] for v in expanded),
-        "chunks_max": max(v[1] for v in expanded),
-        "build_ms_min": min(v[2] for v in expanded),
-        "build_ms_max": max(v[2] for v in expanded)
+        "compressed_bytes": expanded_snapshot[0], "chunks": expanded_snapshot[1],
+        "build_ms": expanded_snapshot[2], "additional_tables": EXTRA_TABLES
     }
     save("snapshot-sizes.json", sizes)
-    lines.append("\nSnapshot sizes (compressed bytes; vanilla and integration fixtures are separate worlds):")
+    lines.append("\nSnapshot sizes (compressed bytes; vanilla uses a separate world, expanded is a post-reload variant of the integration world):")
     lines.append(f"\n- Vanilla-only registry: {sizes['vanilla']['compressed_bytes']} bytes, {sizes['vanilla']['chunks']} chunks, {sizes['vanilla']['build_ms']} ms.")
-    lines.append(f"\n- Ordinary datapack/integration fixture: {integration['compressed_bytes']} bytes, {integration['chunks']} chunks, {integration['build_ms']} ms.")
-    lines.append(f"\n- Expanded synthetic fixture (1,536 additional tables): {sizes['expanded_synthetic']['compressed_bytes_min']}–{sizes['expanded_synthetic']['compressed_bytes_max']} bytes, {sizes['expanded_synthetic']['chunks_min']}–{sizes['expanded_synthetic']['chunks_max']} chunks, {sizes['expanded_synthetic']['build_ms_min']}–{sizes['expanded_synthetic']['build_ms_max']} ms.")
-    lines.append("\nOriginal ALI/ACI + JEI initial synchronization by concurrency level:")
-    lines.append("\n| Clients | Request skew | Median transfer | Max transfer | Data completion spread | Median JEI-ready | Timeouts/retries | Queue peak | TPS | p95 MSPT | Server RSS median |")
-    lines.append("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-    for count in (1, 2, 5, 10):
-        group = network[f"clients_{count}"]
-        phase = final["windows"][f"initial_sync_{count}"]
-        rss = phase["rss_kib"]["median"] if phase["rss_kib"] else None
-        rss_text = f"{rss:.0f} KiB" if rss is not None else "n/a"
-        lines.append(f"| {count} | {group['request_spread_ms']} ms | {group['median_transfer_ms']} ms | {group['max_transfer_ms']} ms | {group['data_completion_spread_ms']} ms | {group['median_jei_ready_ms']} ms | {group['retry_count']} | {phase['max_active_transfers']} | {phase['observed_tps']:.2f} | {phase['mspt']['p95']:.3f} ms | {rss_text} |")
+    lines.append(f"\n- Ordinary datapack/integration fixture: {ordinary_snapshot[0]} bytes, {ordinary_snapshot[1]} chunks, {ordinary_snapshot[2]} ms (smoke run: {integration['compressed_bytes']} bytes, {integration['chunks']} chunks).")
+    lines.append(f"\n- Expanded synthetic fixture (1,536 additional tables): {expanded_snapshot[0]} bytes, {expanded_snapshot[1]} chunks, {expanded_snapshot[2]} ms.")
+    lines.append("\nOriginal ALI/ACI + JEI initial synchronization by fixture and concurrency level:")
+    lines.append("\n| Fixture | Clients | Request skew | Median transfer | Max transfer | Data completion spread | Median JEI-ready | Timeouts/retries | Queue peak | TPS | p95 MSPT | Server RSS median |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for fixture in ("ordinary", "expanded"):
+        for count in (1, 2, 5, 10):
+            group = network[f"{fixture}_clients_{count}"]
+            phase = final["windows"][f"{fixture}_sync_{count}"]
+            rss = phase["rss_kib"]["median"] if phase["rss_kib"] else None
+            rss_text = f"{rss:.0f} KiB" if rss is not None else "n/a"
+            lines.append(f"| {fixture} | {count} | {group['request_spread_ms']} ms | {group['median_transfer_ms']} ms | {group['max_transfer_ms']} ms | {group['data_completion_spread_ms']} ms | {group['median_jei_ready_ms']} ms | {group['retry_count']} | {phase['max_active_transfers']} | {phase['observed_tps']:.2f} | {phase['mspt']['p95']:.3f} ms | {rss_text} |")
     ten_window = final["windows"]["ten_client_idle"]
-    lines.append(f"\nTen-client idle window: TPS {ten_window['observed_tps']:.2f}, median MSPT {ten_window['mspt']['median']:.3f}, p95 MSPT {ten_window['mspt']['p95']:.3f}, median heap {ten_window['heap_used_bytes']['median']:.0f} B, median server RSS {ten_window['rss_kib']['median']:.0f} KiB.")
+    lines.append(f"\nExpanded-fixture reload window: {final['windows']['expanded_fixture_reload']['mspt']['p95']:.3f} ms p95 MSPT, {final['windows']['expanded_fixture_reload']['observed_tps']:.2f} TPS.")
+    lines.append(f"\nTen-client expanded-fixture idle window: TPS {ten_window['observed_tps']:.2f}, median MSPT {ten_window['mspt']['median']:.3f}, p95 MSPT {ten_window['mspt']['p95']:.3f}, median heap {ten_window['heap_used_bytes']['median']:.0f} B, median server RSS {ten_window['rss_kib']['median']:.0f} KiB.")
     delta = statistics.median(r["reload_ready_ms"] for r in enabled) - statistics.median(r["reload_ready_ms"] for r in baseline)
     lines.append(f"\nObserved median reload-to-ready difference: {delta:.0f} ms. Investigate snapshot rebuild on the tick thread if this overhead exceeds the deployment\'s reload budget. Concurrent measurements use original clients on loopback; the 16 MiB boundary is queue-only and does not establish a supported production capacity.")
     lines.append("\nSee docs/performance.md for methodology and limitations.")
@@ -518,7 +545,6 @@ def report():
 
 try:
     paper = download_paper()
-    digest = extra_fixture()
     save("environment.json", {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or output(["git", "rev-parse", "HEAD"]).strip(),
         "checkout": output(["git", "rev-parse", "HEAD"]).strip(),
         "upstream": output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
@@ -526,7 +552,7 @@ try:
         "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
         "java_flags": JAVA_FLAGS, "client_heap": "384m/1g", "concurrent_original_clients": len(CLIENT_NAMES),
         "concurrency_levels": [1, 2, 5, 10], "extra_tables": EXTRA_TABLES,
-        "fixture_sha256": digest, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
+        "fixture_sha256": None, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
         "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
         "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",
         "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2})
@@ -537,6 +563,10 @@ try:
         for enabled in ([False, True] if i % 2 == 0 else [True, False]):
             run_trial(template, f"pair-{i+1}-{'enabled' if enabled else 'baseline'}",
                       enabled, with_clients=(i == TRIALS - 1 and enabled))
+    final = next(r for r in results if r["snapshot_expanded_bytes_chunks_ms"] is not None)
+    environment = json.loads((OUT / "environment.json").read_text())
+    environment["fixture_sha256"] = final["fixture_sha256"]
+    save("environment.json", environment)
     report()
 finally:
     for child in reversed(children):
@@ -550,3 +580,4 @@ finally:
         directory = ROOT / "integration" / ("perf-" + name)
         if directory.exists():
             shutil.rmtree(directory)
+

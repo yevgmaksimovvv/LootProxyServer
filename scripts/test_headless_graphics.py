@@ -1,6 +1,7 @@
 import unittest
 
 from headless_graphics import (
+    PACKAGES,
     package_cache_key,
     parse_apt_download_plan,
     select_ubuntu_update_sources,

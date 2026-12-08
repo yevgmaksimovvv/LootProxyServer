@@ -188,15 +188,21 @@ def measure_vanilla_snapshot():
     if directory.exists():
         shutil.rmtree(directory)
     shutil.copytree(smoke.server, directory)
-    datapack = directory / "world" / "datapacks" / "lootproxy-smoke"
-    if datapack.exists():
-        shutil.rmtree(datapack)
+    for world_name in ("world", "world_nether", "world_the_end"):
+        world = directory / world_name
+        if world.exists():
+            shutil.rmtree(world)
     properties = directory / "server.properties"
     contents = properties.read_text()
     expected = "initial-enabled-packs=vanilla,file/lootproxy-smoke"
     if expected not in contents:
         raise RuntimeError("Vanilla fixture could not disable the smoke datapack")
-    properties.write_text(contents.replace(expected, "initial-enabled-packs=vanilla") + "level-seed=10\n")
+    contents = contents.replace(expected, "initial-enabled-packs=vanilla")
+    if re.search(r"(?m)^level-seed=", contents):
+        contents = re.sub(r"(?m)^level-seed=.*$", "level-seed=10", contents)
+    else:
+        contents = contents.rstrip() + "\nlevel-seed=10\n"
+    properties.write_text(contents)
     shutil.copy2(ROOT / "native/build/smoke-fixture/LootProxySmokeFixture.jar",
                  directory / "plugins")
     proc, log, _ = start_server(directory, "vanilla-snapshot", True)
@@ -327,7 +333,7 @@ def initial_sync_wave(clients, phase, server_log):
         "median_jei_ready_ms": statistics.median(item["jei_ready_ms"] for item in measurements),
         "retry_count": sum(item["timeouts"] for item in measurements)
     }
-    return (min(request_times), max(ready_times)), result
+    return (min(request_times), now()), result
 
 
 def disconnect_clients(clients, phase, server_proc, server_dir, server_log):

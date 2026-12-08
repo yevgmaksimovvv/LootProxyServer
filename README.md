@@ -60,6 +60,7 @@ git clone https://github.com/yanny7/AdvancedLootInfo.git upstream
 git -C upstream checkout c8818b43eb006f68c342e40096ff1efa3e120fd9
 gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar
 gradle -p native build smokeFixtureJar
+python3 scripts/smoke.py
 ```
 
 The build includes PMD, CPD and SpotBugs checks for project-owned Java code. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.

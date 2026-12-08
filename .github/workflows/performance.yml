@@ -80,9 +80,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: performance-evidence
-          path: |
-            performance-results/
-            performance-work/
-            paper-smoke.log
-            fabric-smoke.log
+          path: performance-results/
           if-no-files-found: warn
+
+      - name: Upload performance workspace on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-work-on-failure
+          path: performance-work/
+          if-no-files-found: warn
+          compression-level: 0

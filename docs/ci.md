@@ -46,7 +46,7 @@ Every pull request runs:
 5. performance — runs only when the PR changes performance-sensitive production code, Gradle/build configuration, integration fixtures, benchmark scripts or workflow definitions.
 6. fast-gate — stable aggregator. It fails if any required job fails or is unexpectedly skipped. It accepts a skipped performance job only when changes explicitly marked performance as not required.
 
-fast-gate is the single status check to require in branch protection. Do not require the conditional performance job directly: its intentional skip on ordinary PRs is part of the contract. Workflow files deliberately avoid path filters so the aggregator always reports a result.
+CI / fast-gate is the single status check to require in branch protection. Do not require the conditional performance job directly: its intentional skip on ordinary PRs is part of the contract. Workflow files deliberately avoid path filters so the aggregator always reports a result.
 
 Performance-sensitive paths include bridge and agent sources, Gradle/properties/quality configuration, integration/**, benchmark and smoke scripts, the artifact manifest utility and .github/workflows/**.
 
@@ -77,7 +77,7 @@ Abbreviated manifest example (the real artifact map contains all 11 files):
 }
 ~~~
 
-smoke.py expects the fixture JAR to exist before it starts. Its scenario selector lets the two integration jobs run independently without sharing server/client state. The benchmark runs baseline/enabled pairs and its single-client/two-client phases sequentially on one isolated runner. Only the two-client phase intentionally overlaps client transfers. The reusable workflow is the seam for scenario-specific dispatch or a matrix in the follow-up performance work; this change does not treat timings from different runners as paired measurements.
+smoke.py expects the fixture JAR to exist before it starts. Its scenario selector lets the two integration jobs run independently without sharing server/client state. The benchmark runs baseline/enabled pairs and its single-client/two-client phases sequentially on one isolated runner. Only the two-client phase intentionally overlaps client transfers. The reusable workflow is the seam for scenario-specific dispatch or a matrix in the follow-up performance work; this change does not treat timings from different runners as paired measurements. The always-uploaded performance-evidence artifact contains result files and process logs; the larger disposable workspace is uploaded only when the benchmark job fails.
 
 ## Triggers and release validation
 
@@ -111,6 +111,23 @@ The previous workflow had one serial build job followed by a release job. In [ru
 The issue records the end-to-end duration as 19m39s; the raw job timestamps span 19m41s. Integration and distribution validation completed successfully. The performance process ended with exit code 143 after the runner logged a shutdown signal; the logs do not establish why the runner was stopped. The release job was skipped for this PR. Six other runs on the same branch were cancelled as newer commits arrived and are not counted as failures.
 
 This is one completed baseline sample, not a statistically meaningful median. The acceptance target is a median fast-path duration of at most 8 minutes across three comparable ubuntu-latest PR runs where the optional performance job is intentionally skipped. The fast-gate job summary measures from the changes job start through completion of every applicable required job; it does not report the short aggregator job runtime alone. Performance-sensitive PRs, including this CI refactor, also wait for the full benchmark and must be reported separately rather than mixed into the ordinary fast-path median. Record actual run IDs and durations in the implementation PR; report runner/environment deviations instead of weakening checks.
+
+### Refactored PR run
+
+Run [#48076547700](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48076547700), candidate SHA `d18def19ddca4432110e3a7f0011051613865464`, completed successfully:
+
+| Stage | Duration |
+| --- | ---: |
+| Shared build, tests and packaging | 1m30s |
+| Happy-path integration | 2m10s |
+| Failure/recovery integration | 4m49s |
+| Full performance workflow | 7m57s |
+| Core correctness path (changes start through both integrations) | 6m29s |
+| Full required gate, including performance | 9m45s |
+
+The full performance job ran concurrently with the integration jobs. This PR changed performance-sensitive workflow and harness files, so it required the benchmark; its 9m45 full-gate time is not an ordinary fast-path sample. The 6m29 core path is the comparable correctness portion. The previous serial run took 19m41, but its performance process ended with runner shutdown / exit 143; these are single-run observations, not a statistically valid speedup comparison.
+
+The initial performance-evidence artifact contained 3,503 files and 393,754,884 bytes because it included the disposable Paper/Fabric workspace. Successful runs now retain only `performance-results/`; the workspace is retained only on benchmark failure.
 
 ## References
 

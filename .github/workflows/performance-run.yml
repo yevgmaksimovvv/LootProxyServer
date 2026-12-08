@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   benchmark:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -44,35 +44,8 @@ jobs:
         with:
           gradle-version: '9.7.1'
 
-      - name: Ensure headless graphics dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          packages=(
-            xvfb
-            xauth
-            libgl1-mesa-dri
-            libglx-mesa0
-            libegl-mesa0
-            mesa-vulkan-drivers
-          )
-          missing=()
-          for package in "${packages[@]}"; do
-            if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed'; then
-              missing+=("$package")
-            fi
-          done
-
-          if (( ${#missing[@]} == 0 )); then
-            echo "All headless graphics dependencies are already installed."
-            exit 0
-          fi
-
-          echo "Installing missing packages: ${missing[*]}"
-          if ! sudo apt-get install -y --no-install-recommends "${missing[@]}"; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends "${missing[@]}"
-          fi
+      - name: Setup headless graphics dependencies
+        uses: ./.github/actions/setup-headless-graphics
 
       - name: Run paired overhead and concurrency benchmark
         env:

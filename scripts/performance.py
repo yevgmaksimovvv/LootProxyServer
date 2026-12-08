@@ -407,13 +407,11 @@ def run_trial(template, label, enabled, with_clients=False):
 
             # Add the synthetic tables to the live datapack and reload the real server registry.
             fixture_digest = extra_fixture(directory / "world" / "datapacks" / "lootproxy-smoke")
-            expanded_reload_start = now()
             expanded_offset = log.stat().st_size
             smoke.signal_file(directory / "lootproxy-command.txt", "reload")
             expanded_snapshot_match = await_log(proc, log, SNAPSHOT, 240, expanded_offset)
             expanded_ready = await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 240, expanded_offset)
             expanded_snapshot = list(map(int, expanded_snapshot_match.groups()))
-            phases["expanded_fixture_reload"] = (expanded_reload_start, int(expanded_ready[1]))
 
             # Reuse the same original clients after logout cleared each upstream data receiver.
             synchronize_clients(clients, "expanded", proc, directory, log, phases, idle_after=True)
@@ -504,7 +502,7 @@ def report():
     if not small:
         raise RuntimeError("Missing ordinary datapack smoke snapshot measurement")
     integration = {"compressed_bytes": int(small[1]), "chunks": int(small[2]), "build_ms": int(small[3])}
-    ordinary_snapshot = final["snapshot_startup_bytes_chunks_ms"]
+    ordinary_snapshot = final["snapshot_reload_bytes_chunks_ms"]
     expanded_snapshot = final["snapshot_expanded_bytes_chunks_ms"]
     sizes["ordinary_integration"] = {
         "compressed_bytes": ordinary_snapshot[0], "chunks": ordinary_snapshot[1],
@@ -528,9 +526,10 @@ def report():
             phase = final["windows"][f"{fixture}_sync_{count}"]
             rss = phase["rss_kib"]["median"] if phase["rss_kib"] else None
             rss_text = f"{rss:.0f} KiB" if rss is not None else "n/a"
-            lines.append(f"| {fixture} | {count} | {group['request_spread_ms']} ms | {group['median_transfer_ms']} ms | {group['max_transfer_ms']} ms | {group['data_completion_spread_ms']} ms | {group['median_jei_ready_ms']} ms | {group['retry_count']} | {phase['max_active_transfers']} | {phase['observed_tps']:.2f} | {phase['mspt']['p95']:.3f} ms | {rss_text} |")
+            tps = phase["observed_tps"]
+            tps_text = f"{tps:.2f}" if tps is not None else "n/a"
+            lines.append(f"| {fixture} | {count} | {group['request_spread_ms']} ms | {group['median_transfer_ms']} ms | {group['max_transfer_ms']} ms | {group['data_completion_spread_ms']} ms | {group['median_jei_ready_ms']} ms | {group['retry_count']} | {phase['max_active_transfers']} | {tps_text} | {phase['mspt']['p95']:.3f} ms | {rss_text} |")
     ten_window = final["windows"]["ten_client_idle"]
-    lines.append(f"\nExpanded-fixture reload window: {final['windows']['expanded_fixture_reload']['mspt']['p95']:.3f} ms p95 MSPT, {final['windows']['expanded_fixture_reload']['observed_tps']:.2f} TPS.")
     lines.append(f"\nTen-client expanded-fixture idle window: TPS {ten_window['observed_tps']:.2f}, median MSPT {ten_window['mspt']['median']:.3f}, p95 MSPT {ten_window['mspt']['p95']:.3f}, median heap {ten_window['heap_used_bytes']['median']:.0f} B, median server RSS {ten_window['rss_kib']['median']:.0f} KiB.")
     delta = statistics.median(r["reload_ready_ms"] for r in enabled) - statistics.median(r["reload_ready_ms"] for r in baseline)
     lines.append(f"\nObserved median reload-to-ready difference: {delta:.0f} ms. Investigate snapshot rebuild on the tick thread if this overhead exceeds the deployment\'s reload budget. Concurrent measurements use original clients on loopback; the 16 MiB boundary is queue-only and does not establish a supported production capacity.")
@@ -580,4 +579,3 @@ finally:
         directory = ROOT / "integration" / ("perf-" + name)
         if directory.exists():
             shutil.rmtree(directory)
-

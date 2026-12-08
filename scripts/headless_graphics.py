@@ -55,7 +55,7 @@ def is_ubuntu_uri(uri: str) -> bool:
     return host == "ubuntu.com" or host.endswith(".ubuntu.com")
 
 
-def select_ubuntu_update_sources(source_text: str, codename: str) -> tuple[str, list[str]]:
+def select_ubuntu_update_sources(source_text: str, codename: str, architecture: str) -> tuple[str, list[str]]:
     """Keep only enabled Ubuntu update/security pockets from a Deb822 source file."""
     wanted = {f"{codename}-updates", f"{codename}-security"}
     selected_blocks: list[str] = []
@@ -78,22 +78,33 @@ def select_ubuntu_update_sources(source_text: str, codename: str) -> tuple[str, 
             continue
 
         rewritten: list[str] = []
-        replacing_suites = False
+        replacing_field = False
+        architecture_written = False
+        types_position: int | None = None
         for line in lines:
             if line and not line[0].isspace():
-                replacing_suites = False
+                replacing_field = False
                 key, separator, value = line.partition(":")
                 if separator and key.casefold() == "suites":
                     rewritten.append(f"{key}: {' '.join(suites)}")
-                    replacing_suites = True
+                    replacing_field = True
                     continue
                 if separator and key.casefold() == "types":
+                    types_position = len(rewritten)
                     rewritten.append(f"{key}: deb")
                     continue
-            elif line and line[0].isspace() and replacing_suites:
+                if separator and key.casefold() == "architectures":
+                    rewritten.append(f"{key}: {architecture}")
+                    architecture_written = True
+                    replacing_field = True
+                    continue
+            elif line and line[0].isspace() and replacing_field:
                 continue
             rewritten.append(line)
 
+        if not architecture_written:
+            insert_at = (types_position + 1) if types_position is not None else 0
+            rewritten.insert(insert_at, f"Architectures: {architecture}")
         selected_blocks.append("\n".join(rewritten))
         selected_suites.extend(suites)
 
@@ -222,8 +233,11 @@ def prepare() -> None:
         raise RuntimeError(f"Expected GitHub Ubuntu Deb822 source file: {UBUNTU_SOURCES}")
 
     codename = read_os_codename()
+    architecture = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
     try:
-        selected_text, suites = select_ubuntu_update_sources(UBUNTU_SOURCES.read_text(), codename)
+        selected_text, suites = select_ubuntu_update_sources(
+            UBUNTU_SOURCES.read_text(), codename, architecture
+        )
     except ValueError:
         diagnostics()
         raise
@@ -278,7 +292,7 @@ def prepare() -> None:
         diagnostics(target_sources)
         raise RuntimeError("APT returned no .deb archive records for missing graphics packages")
 
-    key = package_cache_key(plan, codename, subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip())
+    key = package_cache_key(plan, codename, architecture)
     total_bytes = sum(int(shlex.split(line)[1]) for line in plan)
     print(f"APT package plan: {len(plan)} archives, {total_bytes} bytes", flush=True)
     print(f"APT archive cache key: {key}", flush=True)

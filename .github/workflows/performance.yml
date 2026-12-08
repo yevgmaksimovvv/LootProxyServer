@@ -1,16 +1,6 @@
 name: Performance
 
 on:
-  workflow_call:
-    inputs:
-      candidate_sha:
-        description: Exact repository commit represented by the shared build artifact.
-        required: true
-        type: string
-      artifact_name:
-        description: Shared build artifact produced by the caller.
-        required: true
-        type: string
   workflow_dispatch:
     inputs:
       candidate_sha:
@@ -25,69 +15,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: performance-${{ inputs.candidate_sha || github.ref }}
+  group: performance-${{ github.event.inputs.candidate_sha || github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    if: inputs.artifact_name == ''
     uses: ./.github/workflows/build.yml
     with:
-      candidate_sha: ${{ inputs.candidate_sha || github.sha }}
+      candidate_sha: ${{ github.event.inputs.candidate_sha || github.sha }}
       artifact_name: LootProxyServer-build
 
   benchmark:
-    if: always() && (inputs.artifact_name != '' || needs.build.result == 'success')
-    needs: [build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.candidate_sha || needs.build.outputs.candidate_sha || github.sha }}
-          persist-credentials: false
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.artifact_name || needs.build.outputs.artifact_name || 'LootProxyServer-build' }}
-          path: .
-
-      - name: Verify shared build artifact
-        env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha || needs.build.outputs.candidate_sha || github.sha }}
-        run: python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.7.1'
-
-      - name: Install headless graphics dependencies
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-vulkan-drivers vulkan-tools mesa-utils
-
-      - name: Run paired overhead and concurrency benchmark
-        env:
-          LIBGL_ALWAYS_SOFTWARE: '1'
-          LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha || needs.build.outputs.candidate_sha || github.sha }}
-        run: python3 scripts/performance.py
-
-      - name: Upload performance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: performance-evidence
-          path: performance-results/
-          if-no-files-found: warn
-
-      - name: Upload performance workspace on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: performance-work-on-failure
-          path: performance-work/
-          if-no-files-found: warn
-          compression-level: 0
+    needs: build
+    uses: ./.github/workflows/performance-run.yml
+    with:
+      candidate_sha: ${{ needs.build.outputs.candidate_sha }}
+      artifact_name: ${{ needs.build.outputs.artifact_name }}

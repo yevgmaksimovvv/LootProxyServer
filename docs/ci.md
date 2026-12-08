@@ -7,9 +7,10 @@
 | [CI](../.github/workflows/ci.yml) | Every pull request; pushes to main | Select the candidate SHA, produce the shared build, run correctness checks, conditionally call performance, enforce the stable gate and publish a release candidate |
 | [Build candidate](../.github/workflows/build.yml) | Reusable workflow | Build pinned ALI/ACI, LootProxyServer and the smoke fixture once; run unit/static/distribution checks; upload one verified build artifact |
 | [Integration scenario](../.github/workflows/integration.yml) | Reusable workflow | Run one isolated real Paper/Fabric/ALI/ACI/JEI scenario on its own runner |
-| [Performance](../.github/workflows/performance.yml) | Reusable workflow, manual dispatch, weekly schedule | Run the paired overhead and concurrency benchmark on one isolated runner |
+| [Performance](../.github/workflows/performance.yml) | Manual dispatch, weekly schedule | Build the selected/default SHA once, then call the reusable runner |
+| [Performance runner](../.github/workflows/performance-run.yml) | Reusable workflow | Verify the shared artifact and run the paired benchmark on an isolated runner |
 
-The performance schedule runs every Monday at 03:00 UTC. Manual runs can target an explicit commit SHA; otherwise they use the selected branch head.
+The performance schedule runs every Monday at 03:00 UTC. Manual runs can target an explicit commit SHA; otherwise they use the selected branch head. The scheduled/manual orchestrator is separate from the reusable performance runner: it builds once and passes the exact artifact and SHA to the runner. The orchestrator reads the optional dispatch SHA from `github.event.inputs`; the reusable runner alone uses the `inputs` context, which GitHub exposes to reusable and manually triggered workflows but not to `schedule` events.
 
 ## Job dependency graph
 
@@ -18,7 +19,7 @@ flowchart TD
   changes --> build
   build --> happy[integration-happy-path]
   build --> failure[integration-failure-recovery]
-  build --> perf[performance, conditional]
+  build --> perf[performance runner, conditional]
   happy --> gate[fast-gate]
   failure --> gate
   perf --> gate
@@ -43,7 +44,7 @@ Every pull request runs:
 2. build — builds the pinned upstream and bridge once, runs unit tests and static analysis, compiles the smoke fixture, validates distribution contents and uploads LootProxyServer-build.
 3. integration-happy-path — independently verifies initial synchronization, JEI parity, reconnect and successful datapack reload.
 4. integration-failure-recovery — independently verifies an initial snapshot, failed rebuild, stale-data absence, two complete upstream retry cycles and recovery.
-5. performance — runs only when the PR changes performance-sensitive production code, Gradle/build configuration, integration fixtures, benchmark scripts or workflow definitions.
+5. performance — calls the reusable runner only when the PR changes performance-sensitive production code, Gradle/build configuration, integration fixtures, benchmark scripts or workflow definitions.
 6. fast-gate — stable aggregator. It fails if any required job fails or is unexpectedly skipped. It accepts a skipped performance job only when changes explicitly marked performance as not required.
 
 CI / fast-gate is the single status check to require in branch protection. Do not require the conditional performance job directly: its intentional skip on ordinary PRs is part of the contract. Workflow files deliberately avoid path filters so the aggregator always reports a result.
@@ -135,6 +136,7 @@ The initial performance-evidence artifact contained 3,503 files and 393,754,884 
 - [Reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)
 - [Sharing artifacts between jobs](https://docs.github.com/en/actions/tutorials/store-and-share-data)
 - [Workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+- [GitHub Actions contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts)
 - [Gradle build cache](https://docs.gradle.org/9.7.1/userguide/build_cache.html)
 - [Gradle configuration cache](https://docs.gradle.org/9.7.1/userguide/configuration_cache.html)
 - [Gradle daemon](https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html)

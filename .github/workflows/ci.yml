@@ -64,7 +64,7 @@ jobs:
     uses: ./.github/workflows/integration.yml
     with:
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
-      artifact_name: LootProxyServer-build
+      artifact_name: ${{ needs.build.outputs.artifact_name }}
       scenario: happy-path
 
   integration-failure-recovery:
@@ -72,16 +72,16 @@ jobs:
     uses: ./.github/workflows/integration.yml
     with:
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
-      artifact_name: LootProxyServer-build
+      artifact_name: ${{ needs.build.outputs.artifact_name }}
       scenario: failure-recovery
 
   performance:
     needs: [changes, build]
     if: needs.changes.outputs.performance_required == 'true'
-    uses: ./.github/workflows/performance.yml
+    uses: ./.github/workflows/performance-run.yml
     with:
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
-      artifact_name: LootProxyServer-build
+      artifact_name: ${{ needs.build.outputs.artifact_name }}
 
   fast-gate:
     if: always()

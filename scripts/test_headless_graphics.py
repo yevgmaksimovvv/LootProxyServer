@@ -1,3 +1,5 @@
+import pathlib
+import tempfile
 import unittest
 
 from headless_graphics import (
@@ -60,6 +62,41 @@ Components: main
 """
         with self.assertRaisesRegex(ValueError, "no enabled Ubuntu update/security pockets"):
             select_ubuntu_update_sources(source, "resolute", "amd64")
+
+
+class AptRefreshFallbackTests(unittest.TestCase):
+    def test_normal_source_discovery_when_selective_file_is_unusable(self):
+        from headless_graphics import apt_update_command
+
+        for source_text in (None, "", "Types: deb\nURIs: https://example.org/repo\nSuites: resolute-updates\n",
+                            "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: resolute\n"):
+            with self.subTest(source_text=source_text), tempfile.TemporaryDirectory() as directory:
+                source = pathlib.Path(directory) / "ubuntu.sources"
+                target = pathlib.Path(directory) / "selected.sources"
+                if source_text is not None:
+                    source.write_text(source_text)
+                command = apt_update_command(source, target, "resolute", "amd64")
+                self.assertEqual(command[:3], ["sudo", "apt-get", "update"])
+                self.assertFalse(any("Dir::Etc::" in argument for argument in command))
+                self.assertNotIn("APT::Get::List-Cleanup=0", command)
+                self.assertIn("APT::Update::Error-Mode=any", command)
+                self.assertFalse(target.exists())
+
+    def test_selective_refresh_preserves_signed_sources(self):
+        from headless_graphics import apt_update_command
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = pathlib.Path(directory) / "ubuntu.sources"
+            target = pathlib.Path(directory) / "selected.sources"
+            source.write_text("Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\n"
+                              "Suites: resolute resolute-updates resolute-security\nComponents: main\n"
+                              "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
+            command = apt_update_command(source, target, "resolute", "amd64")
+            self.assertIn(f"Dir::Etc::sourcelist={target}", command)
+            self.assertIn("Dir::Etc::sourceparts=-", command)
+            self.assertIn("APT::Get::List-Cleanup=0", command)
+            self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg", target.read_text())
+            self.assertIn("Suites: resolute-updates resolute-security", target.read_text())
 
 
 class AptArchiveCacheTests(unittest.TestCase):

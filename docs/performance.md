@@ -1,9 +1,10 @@
 # Performance baseline
 
-Run on an isolated Linux runner after building the pinned upstream and bridge and running the ordinary smoke test:
+Run on an isolated Linux runner after building the pinned upstream, bridge and smoke fixture. The performance harness prepares its own isolated world and does not depend on the ordinary smoke job:
 
 ```sh
-python3 scripts/smoke.py
+gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar
+gradle -p native build smokeFixtureJar
 python3 scripts/performance.py
 ```
 

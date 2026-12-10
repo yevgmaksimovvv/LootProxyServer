@@ -1,0 +1,114 @@
+name: Build candidate
+
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        description: Exact repository commit to build.
+        required: true
+        type: string
+      artifact_name:
+        description: Name of the single shared build artifact.
+        required: true
+        type: string
+    outputs:
+      candidate_sha:
+        description: Commit SHA represented by the build artifact.
+        value: ${{ jobs.build.outputs.candidate_sha }}
+      artifact_name:
+        description: Uploaded build artifact name.
+        value: ${{ jobs.build.outputs.artifact_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    outputs:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      artifact_name: ${{ inputs.artifact_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: yanny7/AdvancedLootInfo
+          ref: c8818b43eb006f68c342e40096ff1efa3e120fd9
+          path: upstream
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.1'
+
+      - name: Build pinned ALI and ACI
+        run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --build-cache --stacktrace --console=plain
+
+      - name: Build bridge, tests, static checks and smoke fixture
+        run: gradle -p native build smokeFixtureJar --build-cache --stacktrace --console=plain
+
+      - name: Record agent dependency resolution
+        run: |
+          mkdir -p ci-artifact
+          gradle -p native :agent:dependencies --configuration runtimeClasspath --build-cache --console=plain | tee ci-artifact/agent-dependencies.txt
+
+      - name: Package tested distribution
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^releaseVersion=//p' native/gradle.properties)"
+          mkdir -p dist
+          cp "native/build/libs/LootProxyNative-$version.jar" dist/
+          cp "native/agent/build/libs/LootProxyAccess-$version.jar" dist/
+          cp upstream/aci/fabric/build/libs/AdvancedCoreInfo-fabric-26.3-1.7.0.jar dist/
+          cp upstream/ali/fabric/build/libs/AdvancedLootInfo-fabric-26.3-2.7.0.jar dist/
+          (cd dist && sha256sum *.jar > SHA256SUMS)
+
+      - name: Verify release contents
+        run: python3 scripts/check_dist.py
+
+      - name: Test build artifact manifest
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Create candidate artifact manifest
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          upstream_sha="$(git -C upstream rev-parse HEAD)"
+          python3 scripts/ci_artifact.py create --candidate-sha "$CANDIDATE_SHA" --upstream-sha "$upstream_sha"
+
+      - name: Upload shared build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: |
+            ci-artifact/manifest.json
+            ci-artifact/agent-dependencies.txt
+            dist/
+            native/build/libs/LootProxyNative-*.jar
+            native/build/smoke-fixture/LootProxySmokeFixture.jar
+            native/agent/build/libs/LootProxyAccess-*.jar
+            upstream/aci/fabric/build/libs/AdvancedCoreInfo-fabric-26.3-1.7.0.jar
+            upstream/ali/fabric/build/libs/AdvancedLootInfo-fabric-26.3-2.7.0.jar
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-diagnostics
+          path: |
+            native/build/reports/
+            native/agent/build/reports/
+          if-no-files-found: warn

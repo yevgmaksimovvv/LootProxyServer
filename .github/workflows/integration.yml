@@ -1,0 +1,73 @@
+name: Integration scenario
+
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        description: Exact repository commit represented by the artifact.
+        required: true
+        type: string
+      artifact_name:
+        description: Shared build artifact to download.
+        required: true
+        type: string
+      scenario:
+        description: Smoke scenario to execute.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    cache-mode: write
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: .
+
+      - name: Verify shared build artifact
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.1'
+
+      - name: Setup headless graphics dependencies
+        uses: ./.github/actions/setup-headless-graphics
+
+      - name: Run original ALI/ACI + JEI integration
+        env:
+          LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          LOOTPROXY_SMOKE_SCENARIO: ${{ inputs.scenario }}
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: python3 scripts/smoke.py
+
+      - name: Upload integration logs and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-${{ inputs.scenario }}-logs
+          path: |
+            paper-smoke.log
+            fabric-smoke.log
+            integration/server/run/logs/latest.log
+            integration/client/run/logs/latest.log
+            integration/client/run/crash-reports/
+          if-no-files-found: warn

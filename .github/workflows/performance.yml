@@ -1,0 +1,34 @@
+name: Performance
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Optional exact commit to benchmark; defaults to the selected branch head.
+        required: false
+        default: ''
+        type: string
+  schedule:
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lootproxy-performance-orchestrator
+  queue: max
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      candidate_sha: ${{ github.event.inputs.candidate_sha || github.sha }}
+      artifact_name: LootProxyServer-build
+
+  benchmark:
+    cache-mode: write
+    needs: build
+    uses: ./.github/workflows/performance-run.yml
+    with:
+      candidate_sha: ${{ needs.build.outputs.candidate_sha }}
+      artifact_name: ${{ needs.build.outputs.artifact_name }}

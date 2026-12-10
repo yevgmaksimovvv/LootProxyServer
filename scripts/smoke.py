@@ -1,4 +1,4 @@
-"""Run an isolated Paper and Fabric/JEI client; assert registry and JEI sync log markers."""
+"""Run one isolated Paper and Fabric/JEI smoke scenario against prebuilt artifacts."""
 import os
 import pathlib
 import re
@@ -8,6 +8,7 @@ import time
 import urllib.request
 import hashlib
 import json
+import ctypes
 import shutil
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -22,6 +23,9 @@ for run in (server, client):
 version = next(line.split("=", 1)[1] for line in (root / "native/gradle.properties").read_text().splitlines()
                if line.startswith("releaseVersion="))
 agent = root / f"native/agent/build/libs/LootProxyAccess-{version}.jar"
+fixture_jar = root / "native/build/smoke-fixture/LootProxySmokeFixture.jar"
+if not fixture_jar.is_file():
+    raise RuntimeError("Missing prebuilt smoke fixture; run gradle -p native build smokeFixtureJar first")
 (server / "eula.txt").write_text("eula=true\n")
 (server / "server.properties").write_text("online-mode=false\nwhite-list=false\nenforce-whitelist=false\nserver-ip=127.0.0.1\nserver-port=25577\nview-distance=3\nsimulation-distance=3\nspawn-protection=0\nlevel-type=minecraft:flat\ninitial-enabled-packs=vanilla,file/lootproxy-smoke\n")
 # Prevent first-launch screens from intercepting the test connection.
@@ -153,9 +157,9 @@ def client_phase(phase, unavailable=False):
             r"\[ali\] (?:Data not ready\. Requesting data from server \(Attempt ([123])/3\)"
             r"|CRITICAL: Could not fetch data from server after 3 attempts)", output)
         cycle = ["1", "2", "3", ""]
-        if not attempts or attempts != cycle * (len(attempts) // len(cycle)):
-            raise RuntimeError(f"Unexpected ALI request lifecycle: {attempts}")
-        print(f"PASS: {len(attempts) // len(cycle)} complete ALI retry cycles without data", flush=True)
+        if attempts != cycle * 2:
+            raise RuntimeError(f"Expected two complete ALI retry cycles, got: {attempts}")
+        print("PASS: two complete ALI retry cycles without data", flush=True)
     else:
         wait(c, cl, [r"\[ali\] Adding loot information to JEI",
                      rf"NATIVE SMOKE PASS: ALI JEI parity fixtures \[{phase}\]"], 120, offset)
@@ -167,46 +171,76 @@ def disconnect(phase):
     wait(c, cl, [rf"SMOKE: disconnected after assertions \[{phase}\]"], 60, offset)
 
 
+def reload_zombie_emerald():
+    # Preserve every other fixture while changing the weighted zombie drop.
+    zombie_path = pack / "data/minecraft/loot_table/entities/zombie.json"
+    zombie = json.loads(zombie_path.read_text())
+    zombie["pools"][0]["entries"][0]["name"] = "minecraft:emerald"
+    zombie_path.write_text(json.dumps(zombie))
+    server_command("reload", [r"Native ALI snapshot ready"])
+    client_phase("reload")
+    disconnect("reload")
+
+
+scenario = os.environ.get("LOOTPROXY_SMOKE_SCENARIO", "all")
+if scenario not in {"all", "happy-path", "failure-recovery"}:
+    raise RuntimeError(f"Unsupported LOOTPROXY_SMOKE_SCENARIO: {scenario}")
+
+
 if __name__ == "__main__":
     try:
-        subprocess.run(["gradle", "-p", "native", "smokeFixtureJar", "--no-daemon", "--console=plain"],
-                       cwd=root, check=True, timeout=300)
-        shutil.copy2(root / "native/build/smoke-fixture/LootProxySmokeFixture.jar", plugins)
-        s,sl=launch("paper-smoke",["gradle","-p","integration/server","runServer",f"-PagentJar={agent}","--no-daemon","--console=plain"])
+        shutil.copy2(fixture_jar, plugins)
+        s,sl=launch("paper-smoke",["gradle","-p","integration/server","runServer",f"-PagentJar={agent}","--build-cache","--stacktrace","--console=plain"])
         wait(s,sl,[r"Native ALI snapshot ready",r"Enabling JReiProxyServer",r"Done \("],300)
         env=os.environ.copy()
         # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
         # Mesa lavapipe also provides a software Vulkan fallback.
         env.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEO_FORCE_EGL="1",
                    LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe", ALSOFT_DRIVERS="null")
+        try:
+            ctypes.CDLL("libEGL.so.1")
+            ctypes.CDLL("libEGL_mesa.so.0")
+        except OSError as error:
+            raise RuntimeError(
+                "The real client smoke test requires the EGL loader and Mesa EGL implementation"
+            ) from error
         drivers=sorted(pathlib.Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
-        if drivers:
-            env["VK_DRIVER_FILES"]=str(drivers[0])
+        if not drivers:
+            raise RuntimeError(
+                "The real client smoke test requires mesa-vulkan-drivers (Lavapipe ICD)"
+            )
+        env["VK_DRIVER_FILES"]=str(drivers[0])
         c,cl=launch("fabric-smoke",["xvfb-run","-a","-s",
             "-screen 0 1280x720x24 +extension GLX +render -noreset",
-            "gradle","-p","integration/client","runClient","--no-daemon","--console=plain"],env=env)
+            "gradle","-p","integration/client","runClient","--build-cache","--stacktrace","--console=plain"],env=env)
         wait(c,cl,[r"SMOKE: initialized explicit client driver"],240)
-        client_phase("initial")
-        disconnect("initial")
-        client_phase("reconnect")
-        disconnect("reconnect")
 
-        # Change only the weighted zombie drop; retain the nested diamond and all other fixtures.
-        zombie_path = pack / "data/minecraft/loot_table/entities/zombie.json"
-        zombie = json.loads(zombie_path.read_text())
-        zombie["pools"][0]["entries"][0]["name"] = "minecraft:emerald"
-        zombie_path.write_text(json.dumps(zombie))
-        server_command("reload", [r"Native ALI snapshot ready"])
-        client_phase("reload")
-        disconnect("reload")
+        if scenario in {"all", "happy-path"}:
+            client_phase("initial")
+            disconnect("initial")
+            client_phase("reconnect")
+            disconnect("reconnect")
 
-        server_command("fail", [r"Native ALI snapshot unavailable",
-                                r"SMOKE FIXTURE: failed rebuild discarded snapshot and pending transfer"])
-        client_phase("unavailable", unavailable=True)
-        disconnect("unavailable")
-        server_command("recover", [r"Native ALI snapshot ready"])
-        client_phase("recovery")
-        print("PASS: initial sync, same-snapshot reconnect, reload, failed rebuild and recovery", flush=True)
+            reload_zombie_emerald()
+
+        if scenario in {"all", "failure-recovery"}:
+            if scenario == "failure-recovery":
+                client_phase("initial")
+                disconnect("initial")
+                reload_zombie_emerald()
+            server_command("fail", [r"Native ALI snapshot unavailable",
+                                    r"SMOKE FIXTURE: failed rebuild discarded snapshot and pending transfer"])
+            client_phase("unavailable", unavailable=True)
+            disconnect("unavailable")
+            server_command("recover", [r"Native ALI snapshot ready"])
+            client_phase("recovery")
+
+        if scenario == "happy-path":
+            print("PASS: initial sync, same-snapshot reconnect and successful datapack reload", flush=True)
+        elif scenario == "failure-recovery":
+            print("PASS: failed rebuild, no stale data, two complete retry cycles and recovery", flush=True)
+        else:
+            print("PASS: initial sync, same-snapshot reconnect, reload, failed rebuild and recovery", flush=True)
     except BaseException:
         for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):
             if log.exists():

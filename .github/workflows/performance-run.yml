@@ -1,0 +1,72 @@
+name: Performance runner
+
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        description: Exact repository commit represented by the shared build artifact.
+        required: true
+        type: string
+      artifact_name:
+        description: Shared build artifact produced by the caller.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    cache-mode: write
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: .
+
+      - name: Verify shared build artifact
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.1'
+
+      - name: Setup headless graphics dependencies
+        uses: ./.github/actions/setup-headless-graphics
+
+      - name: Run paired overhead and concurrency benchmark
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: python3 scripts/performance.py
+
+      - name: Upload performance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-evidence
+          path: performance-results/
+          if-no-files-found: warn
+
+      - name: Upload performance workspace on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-work-on-failure
+          path: performance-work/
+          if-no-files-found: warn
+          compression-level: 0

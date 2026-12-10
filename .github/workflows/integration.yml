@@ -21,7 +21,9 @@ permissions:
 
 jobs:
   integration:
-    cache-mode: write
+    strategy:
+      matrix:
+        scenario: ["${{ inputs.scenario }}"]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -55,7 +57,7 @@ jobs:
       - name: Run original ALI/ACI + JEI integration
         env:
           LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-          LOOTPROXY_SMOKE_SCENARIO: ${{ inputs.scenario }}
+          LOOTPROXY_SMOKE_SCENARIO: ${{ matrix.scenario }}
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: python3 scripts/smoke.py
 
@@ -63,7 +65,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: integration-${{ inputs.scenario }}-logs
+          name: integration-${{ matrix.scenario }}-logs
           path: |
             paper-smoke.log
             fabric-smoke.log

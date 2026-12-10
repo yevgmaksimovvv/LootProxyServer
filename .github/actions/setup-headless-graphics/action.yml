@@ -1,9 +1,9 @@
 name: Setup headless graphics dependencies
-description: Refresh only Ubuntu update/security indexes and install the real Minecraft smoke-test graphics runtime.
+description: Refresh Ubuntu package indexes and install the real Minecraft smoke-test graphics runtime.
 runs:
   using: composite
   steps:
-    - name: Prepare package plan and refresh Ubuntu update indexes
+    - name: Prepare package plan and refresh APT indexes
       id: plan
       shell: bash
       env:

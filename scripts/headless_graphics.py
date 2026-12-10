@@ -199,6 +199,21 @@ def apt_cache_directory() -> pathlib.Path:
     return path
 
 
+def log_apt_source_layout() -> None:
+    print("=== APT source layout ===", flush=True)
+    subprocess.run(
+        ["apt-config", "shell", "SOURCE_LIST", "Dir::Etc::sourcelist/f",
+         "SOURCE_PARTS", "Dir::Etc::sourceparts/d"],
+        check=False,
+    )
+    paths = [pathlib.Path("/etc/apt/sources.list"),
+             *sorted(pathlib.Path("/etc/apt/sources.list.d").glob("*.list")),
+             *sorted(pathlib.Path("/etc/apt/sources.list.d").glob("*.sources"))]
+    for path in paths:
+        if path.is_file():
+            print(f"{path}: {path.stat().st_size} bytes", flush=True)
+
+
 def diagnostics(target_sources: pathlib.Path | None = None) -> None:
     print("=== APT package policy ===", flush=True)
     subprocess.run(["apt-cache", "policy", *PACKAGES], check=False)
@@ -207,9 +222,13 @@ def diagnostics(target_sources: pathlib.Path | None = None) -> None:
         ["dpkg-query", "-W", "-f=${binary:Package} ${Version} ${Status}\n", *PACKAGES],
         check=False,
     )
+    log_apt_source_layout()
     print("=== Ubuntu source configuration ===", flush=True)
-    if UBUNTU_SOURCES.exists():
-        print(UBUNTU_SOURCES.read_text(), flush=True)
+    if UBUNTU_SOURCES.is_file():
+        try:
+            print(UBUNTU_SOURCES.read_text(), flush=True)
+        except OSError as error:
+            print(f"Cannot read {UBUNTU_SOURCES}: {error}", flush=True)
     else:
         print(f"Missing {UBUNTU_SOURCES}", flush=True)
     if target_sources and target_sources.exists():
@@ -218,6 +237,35 @@ def diagnostics(target_sources: pathlib.Path | None = None) -> None:
     print("=== Vulkan ICD files ===", flush=True)
     for path in sorted(pathlib.Path("/usr/share/vulkan/icd.d").glob("*.json")):
         print(path, flush=True)
+
+
+def apt_update_command(
+    source: pathlib.Path, target: pathlib.Path, codename: str, architecture: str
+) -> list[str]:
+    """Use normal APT source discovery if a targeted refresh cannot be constructed."""
+    command = [
+        "sudo", "apt-get", "update", "-qq",
+        "-o", "APT::Update::Error-Mode=any",
+        "-o", "Acquire::Languages=none",
+        "-o", "Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false",
+    ]
+    try:
+        selected_text, suites = select_ubuntu_update_sources(
+            source.read_text(), codename, architecture
+        )
+    except (OSError, ValueError) as error:
+        print(f"Selective Ubuntu index refresh unavailable: {error}", flush=True)
+        print("Refreshing indexes using the normal APT source configuration.", flush=True)
+        return command
+
+    target.write_text(selected_text, encoding="utf-8")
+    print(f"Refreshing Ubuntu package indexes only: {' '.join(suites)}", flush=True)
+    print(f"APT source file: {target}", flush=True)
+    return command + [
+        "-o", f"Dir::Etc::sourcelist={target}",
+        "-o", "Dir::Etc::sourceparts=-",
+        "-o", "APT::Get::List-Cleanup=0",
+    ]
 
 
 def prepare() -> None:
@@ -229,46 +277,21 @@ def prepare() -> None:
         output_to_github(install_required="false", missing_packages="", cache_key="")
         return
 
-    if not UBUNTU_SOURCES.is_file():
-        diagnostics()
-        raise RuntimeError(f"Expected GitHub Ubuntu Deb822 source file: {UBUNTU_SOURCES}")
-
     codename = read_os_codename()
     architecture = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
-    try:
-        selected_text, suites = select_ubuntu_update_sources(
-            UBUNTU_SOURCES.read_text(), codename, architecture
-        )
-    except ValueError:
-        diagnostics()
-        raise
-
     target_sources = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "lootproxy-ubuntu-update.sources"
-    target_sources.write_text(selected_text, encoding="utf-8")
     print(f"Missing packages: {' '.join(missing)}", flush=True)
-    print(f"Refreshing Ubuntu package indexes only: {' '.join(suites)}", flush=True)
-    print(f"APT source file: {target_sources}", flush=True)
-
-    update_command = [
-        "sudo",
-        "apt-get",
-        "update",
-        "-qq",
-        "-o",
-        f"Dir::Etc::sourcelist={target_sources}",
-        "-o",
-        "Dir::Etc::sourceparts=-",
-        "-o",
-        "APT::Get::List-Cleanup=0",
-        "-o",
-        "Acquire::Languages=none",
-        "-o",
-        "Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false",
-    ]
+    update_command = apt_update_command(UBUNTU_SOURCES, target_sources, codename, architecture)
+    selective = "Dir::Etc::sourceparts=-" in update_command
+    if not selective:
+        log_apt_source_layout()
     try:
-        run_command("ubuntu_update_security_index_refresh", update_command)
+        run_command(
+            "ubuntu_update_security_index_refresh" if selective else "normal_index_refresh",
+            update_command,
+        )
     except subprocess.CalledProcessError:
-        diagnostics(target_sources)
+        diagnostics(target_sources if selective else None)
         raise
 
     cache_dir = apt_cache_directory()
@@ -285,12 +308,12 @@ def prepare() -> None:
     try:
         plan_result = run_command("package_plan", plan_command, capture_output=True)
     except subprocess.CalledProcessError:
-        diagnostics(target_sources)
+        diagnostics(target_sources if selective else None)
         raise
 
     plan = parse_apt_download_plan(plan_result.stdout)
     if not plan:
-        diagnostics(target_sources)
+        diagnostics(target_sources if selective else None)
         raise RuntimeError("APT returned no .deb archive records for missing graphics packages")
 
     key = package_cache_key(plan, codename, architecture)

@@ -11,6 +11,7 @@ class ChunkSplitterTest {
         assertEquals(2, output.size());
         assertArrayEquals(new byte[]{1, 2, 3, 4}, output.get(0));
         assertArrayEquals(new byte[]{5, 6, 7}, output.get(1));
+        assertEquals(7, output.stream().mapToInt(chunk -> chunk.length).sum());
     }
 
     @Test
@@ -29,5 +30,3 @@ class ChunkSplitterTest {
         assertThrows(IllegalArgumentException.class, () -> ChunkSplitter.split(List.of(new byte[1]), 0, 10));
     }
 }
-
-// PR-scoped cache priming sample.

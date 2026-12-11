@@ -46,6 +46,43 @@ class WaveTests(unittest.TestCase):
                 self.assertIn(detail, str(error.exception))
 
 
+    def test_completion_at_or_after_deadline_is_rejected(self):
+        for observed_at in (2.0, 2.1):
+            with self.subTest(observed_at=observed_at), tempfile.TemporaryDirectory() as directory:
+                log = Path(directory) / "alpha"
+                log.write_text("PERF COMPLETE 123\n")
+                clock = [0.0]
+                class Delayed(Alive):
+                    def poll(self):
+                        clock[0] = observed_at
+                        return None
+                with self.assertRaisesRegex(RuntimeError, "alpha"):
+                    performance.wait_wave([("alpha", Delayed(), log, 0)], r"PERF COMPLETE (\d+)",
+                                          2.0, clock=lambda: clock[0])
+
+    def test_callback_crossing_deadline_cannot_return_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "alpha"
+            log.write_text("PERF COMPLETE 123\n")
+            clock = [0.0]
+            with self.assertRaisesRegex(RuntimeError, "alpha"):
+                performance.wait_wave([("alpha", Alive(), log, 0)], r"PERF COMPLETE (\d+)", 2.0,
+                                      on_complete=lambda *args: clock.__setitem__(0, 2.0),
+                                      clock=lambda: clock[0])
+
+    def test_completion_before_deadline_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "alpha"
+            log.write_text("PERF COMPLETE 123\n")
+            clock = [0.0]
+            class Timely(Alive):
+                def poll(self):
+                    clock[0] = 1.99
+                    return None
+            result = performance.wait_wave([("alpha", Timely(), log, 0)], r"PERF COMPLETE (\d+)",
+                                           2.0, clock=lambda: clock[0])
+            self.assertEqual(result["alpha"][1], "123")
+
     def test_cleanup_signals_every_client_before_waiting(self):
         self.assertTrue(hasattr(performance, "stop_groups"))
         import signal

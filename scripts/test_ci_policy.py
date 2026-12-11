@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,6 +73,50 @@ class GateTests(unittest.TestCase):
                 validate_docs(root, ["README.md"])
             with self.assertRaises(RuntimeError):
                 validate_docs(root, ["AGENTS.md"])
+
+
+class ReleaseGateTests(unittest.TestCase):
+    def test_release_condition(self):
+        # Exercise the actual workflow guard with the documented default
+        # success() check, including the intentionally skipped docs ancestor.
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("\n  release:\n", 1)[1]
+        match = re.search(r"(?m)^    if: (.+)((?:\n      [^\n]+)*)", job)
+        condition = match.group(1)
+        if condition == ">-":
+            condition = " ".join(match.group(2).split())
+        if condition.startswith("${{") and condition.endswith("}}"):
+            condition = condition[3:-2].strip()
+        terms = [term.strip() for term in condition.split("&&")]
+        self.assertRegex(job, r"(?m)^    needs: \[changes, build, fast-gate\]$")
+
+        def eligible(event, ref, results, cancelled):
+            context = {"github.event_name": event, "github.ref": ref,
+                       **{f"needs.{key}.result": value for key, value in results.items()}}
+            # In full-scope CI, docs is skipped, so implicit success() is false.
+            if "!cancelled()" not in terms:
+                return False
+            for term in terms:
+                if term == "!cancelled()":
+                    if cancelled:
+                        return False
+                else:
+                    equality = re.fullmatch(r"([\w.-]+) == '([^']+)'", term)
+                    self.assertIsNotNone(equality, term)
+                    if context[equality.group(1)] != equality.group(2):
+                        return False
+            return True
+
+        good = dict.fromkeys(("changes", "build", "fast-gate"), "success")
+        self.assertTrue(eligible("push", "refs/heads/main", good, False))
+        self.assertFalse(eligible("pull_request", "refs/heads/main", good, False))
+        self.assertFalse(eligible("push", "refs/heads/other", good, False))
+        self.assertFalse(eligible("push", "refs/heads/main", good, True))
+        for dependency in good:
+            for status in ("failure", "cancelled", "skipped"):
+                with self.subTest(dependency=dependency, status=status):
+                    self.assertFalse(eligible("push", "refs/heads/main",
+                                              {**good, dependency: status}, False))
 
 
 if __name__ == "__main__":

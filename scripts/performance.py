@@ -19,6 +19,7 @@ OUT = ROOT / "performance-results"
 WORK = ROOT / "performance-work"
 from integration_fixture import prepare_fixture, reset_owned_directory, signal_file
 from client_runtime import prepare_client
+from performance_evidence import PhaseEvidence, directory_bytes
 
 JAVA_FLAGS = ["-Xms1g", "-Xmx3g", "-Dlootproxy.benchmark=true", "-Ddisable.watchdog=true"]
 TRIALS = 3
@@ -37,7 +38,10 @@ def now():
 
 
 def save(name, value):
-    (OUT / name).write_text(json.dumps(value, indent=2) + "\n")
+    path = OUT / name
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
 
 
 def output(cmd):
@@ -76,18 +80,29 @@ def launch(cmd, cwd, log, env=None):
 
 
 def await_log(process, log, pattern, seconds=120, offset=0):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        data = log.read_bytes()[offset:].decode(errors="replace")
-        if "SMOKE FIXTURE FAILURE" in data or "disconnected before assertions passed" in data:
-            raise RuntimeError(f"Fixture failed: {log}\n{data[-5000:]}")
-        match = re.search(pattern, data)
-        if match:
-            return match
-        if process.poll() is not None:
-            raise RuntimeError(f"Process exited {process.returncode}: {log}\n{data[-5000:]}")
-        time.sleep(0.1)
-    raise RuntimeError(f"Missing {pattern} in {log}\n{data[-5000:]}")
+    with journal.phase("wait-log", log=log.name, pattern=pattern, deadline_seconds=seconds) as record:
+        started = time.monotonic()
+        deadline = started + seconds
+        next_progress = started + 10
+        data = ""
+        while time.monotonic() < deadline:
+            data = log.read_bytes()[offset:].decode(errors="replace")
+            if "SMOKE FIXTURE FAILURE" in data or "disconnected before assertions passed" in data:
+                raise RuntimeError(f"Fixture failed: {log}\n{data[-5000:]}")
+            match = re.search(pattern, data)
+            if match:
+                record["match"] = list(match.groups())
+                return match
+            if process.poll() is not None:
+                raise RuntimeError(f"Process exited {process.returncode}: {log}\n{data[-5000:]}")
+            current = time.monotonic()
+            if current >= next_progress:
+                print(f"PHASE WAIT log={log.name} pattern={pattern!r} "
+                      f"elapsed={current-started:.1f}s remaining={max(0, deadline-current):.1f}s "
+                      f"log_chars={len(data)}", flush=True)
+                next_progress = current + 10
+            time.sleep(0.1)
+        raise RuntimeError(f"Missing {pattern} in {log}\n{data[-5000:]}")
 
 
 def stop(process, server=False):
@@ -189,15 +204,19 @@ def client_project(name):
     target = ROOT / "integration" / ("perf-" + name)
     if not re.fullmatch(r"[A-Za-z0-9]+", name):
         raise RuntimeError(f"Invalid performance client name: {name}")
-    reset_owned_directory(target, ROOT)
-    for entry in ("src", "build.gradle", "settings.gradle", "gradle.lockfile", "gradle"):
-        path = source / entry
-        if path.is_dir():
-            shutil.copytree(path, target / entry)
-        else:
-            shutil.copy2(path, target / entry)
-    shutil.copytree(fixture.client, target / "run")
-    prepare_client(target, name, no_daemon=True)
+    with journal.phase("client-project-copy", client=name) as record:
+        reset_owned_directory(target, ROOT)
+        for entry in ("src", "build.gradle", "settings.gradle", "gradle.lockfile", "gradle"):
+            path = source / entry
+            if path.is_dir():
+                shutil.copytree(path, target / entry)
+            else:
+                shutil.copy2(path, target / entry)
+        shutil.copytree(fixture.client, target / "run")
+        record["logical_bytes"] = directory_bytes(target)
+    with journal.phase("client-gradle-prepare", client=name, attempt_timeout_seconds=240) as record:
+        prepare_client(target, name, no_daemon=True)
+        record["prepared_logical_bytes"] = directory_bytes(target)
     return target
 
 
@@ -209,12 +228,14 @@ def client_start(project, name):
     if drivers:
         env["VK_DRIVER_FILES"] = str(drivers[0])
     log = OUT / (name + ".log")
-    proc = launch(["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 +extension GLX +render -noreset",
-                   "gradle", "-p", str(project), "runClient", "-PbenchmarkUsername=" + name,
-                   "--offline", "--dependency-verification", "strict", "--no-daemon", "--console=plain"], ROOT, log, env)
-    await_log(proc, log, r"SMOKE: initialized explicit client driver", 240)
-    signal_file(project / "run/lootproxy-phase.txt", "initial")
-    await_log(proc, log, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180)
+    with journal.phase("client-launch-to-driver", client=name, deadline_seconds=240):
+        proc = launch(["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 +extension GLX +render -noreset",
+                       "gradle", "-p", str(project), "runClient", "-PbenchmarkUsername=" + name,
+                       "--offline", "--dependency-verification", "strict", "--no-daemon", "--console=plain"], ROOT, log, env)
+        await_log(proc, log, r"SMOKE: initialized explicit client driver", 240)
+    with journal.phase("client-initial-jei", client=name, deadline_seconds=180):
+        signal_file(project / "run/lootproxy-phase.txt", "initial")
+        await_log(proc, log, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180)
     return proc, log, project
 
 
@@ -229,14 +250,17 @@ def transfers(clients, label, server_log):
         signal_file(project / "run/performance-request.txt", str(start))
     measurements = []
     for (proc, log, project), offset in zip(clients, offsets):
-        match = await_log(proc, log, COMPLETE, 110, offset)
-        a, b, attempts, size, digest, entries = match.groups()
-        sends = re.findall(r"PERF SEND (\d+) (\d+)", log.read_bytes()[offset:].decode(errors="replace"))
-        measurements.append({"client": project.name, "first_send_ms": int(sends[0][0]),
-                             "last_send_ms": int(a), "complete_ms": int(b),
-                             "attempts": int(attempts), "bytes": int(size), "sha256": digest,
-                             "decoded_loot_entries": int(entries), "sends": sends,
-                             "completion_seconds": (int(b) - int(sends[0][0])) / 1000})
+        with journal.phase("client-transfer", wave=label, client=project.name, deadline_seconds=110) as record:
+            match = await_log(proc, log, COMPLETE, 110, offset)
+            a, b, attempts, size, digest, entries = match.groups()
+            sends = re.findall(r"PERF SEND (\d+) (\d+)", log.read_bytes()[offset:].decode(errors="replace"))
+            measurement = {"client": project.name, "first_send_ms": int(sends[0][0]),
+                           "last_send_ms": int(a), "complete_ms": int(b),
+                           "attempts": int(attempts), "bytes": int(size), "sha256": digest,
+                           "decoded_loot_entries": int(entries), "sends": sends,
+                           "completion_seconds": (int(b) - int(sends[0][0])) / 1000}
+            measurements.append(measurement)
+            record["measurement"] = measurement
     requests = re.findall(r"PERF REQUEST (\S+) (\d+)", server_log.read_bytes()[server_offset:].decode(errors="replace"))
     if len(set(m["sha256"] for m in measurements)) != 1:
         raise RuntimeError("Clients received different snapshots")
@@ -261,16 +285,21 @@ def run_trial(template, label, enabled, with_clients=False):
     clients = []
     phases = {}
     try:
-        startup, version, snapshot, ready = wait_ready(proc, log, enabled)
-        time.sleep(5)
-        phases["steady"] = (now(), now() + STEADY_SECONDS * 1000)
-        time.sleep(STEADY_SECONDS)
-        offset = log.stat().st_size
-        reload_start = now()
-        signal_file(directory / "lootproxy-command.txt", "reload")
-        reload_event = int(await_log(proc, log, r"PERF RELOAD (\d+)", 120, offset)[1])
-        reloaded = list(map(int, await_log(proc, log, SNAPSHOT, 120, offset).groups())) if enabled else None
-        reload_ready = int(await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 120, offset)[1]) if enabled else None
+        with journal.phase("paper-startup", trial=label, enabled=enabled) as record:
+            startup, version, snapshot, ready = wait_ready(proc, log, enabled)
+            record["snapshot_bytes_chunks_ms"] = snapshot
+        with journal.phase("steady", trial=label):
+            time.sleep(5)
+            phases["steady"] = (now(), now() + STEADY_SECONDS * 1000)
+            time.sleep(STEADY_SECONDS)
+        with journal.phase("reload", trial=label, enabled=enabled) as record:
+            offset = log.stat().st_size
+            reload_start = now()
+            signal_file(directory / "lootproxy-command.txt", "reload")
+            reload_event = int(await_log(proc, log, r"PERF RELOAD (\d+)", 120, offset)[1])
+            reloaded = list(map(int, await_log(proc, log, SNAPSHOT, 120, offset).groups())) if enabled else None
+            reload_ready = int(await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 120, offset)[1]) if enabled else None
+            record["snapshot_bytes_chunks_ms"] = reloaded
         time.sleep(3)
         # Explicit GC after the timed windows, identical for both configurations.
         gc_log = subprocess.check_output(["jcmd", str(proc.pid), "GC.run"], text=True, timeout=30)
@@ -284,13 +313,16 @@ def run_trial(template, label, enabled, with_clients=False):
                 clients.append(client_start(client_projects[name], name))
             phases["two_client_idle"] = (now(), now() + STEADY_SECONDS * 1000)
             time.sleep(STEADY_SECONDS)
-            phases["single_transfer"] = transfers(clients[:1], "single", log)
-            phases["two_transfers"] = transfers(clients, "overlap", log)
+            with journal.phase("transfer-wave", wave="single", clients=1):
+                phases["single_transfer"] = transfers(clients[:1], "single", log)
+            with journal.phase("transfer-wave", wave="overlap", clients=2):
+                phases["two_transfers"] = transfers(clients, "overlap", log)
             time.sleep(2)
-        for client, _, _ in clients:
-            stop(client)
-        clients.clear()
-        stop(proc, server=True)
+        with journal.phase("trial-cleanup", trial=label):
+            for client, _, _ in clients:
+                stop(client)
+            clients.clear()
+            stop(proc, server=True)
     finally:
         event.set()
         monitor.join(timeout=3)
@@ -381,18 +413,23 @@ def report():
 
 
 def main():
-    global paper, fixture, client_projects
+    global paper, fixture, client_projects, journal
+    reset_owned_directory(OUT, ROOT)
+    journal = PhaseEvidence(OUT / "phases.json")
     try:
-        reset_owned_directory(OUT, ROOT)
-        reset_owned_directory(WORK, ROOT)
-        fixture = prepare_fixture(ROOT, WORK / "fixture/server", WORK / "fixture/client")
+        with journal.phase("fixture-setup"):
+            reset_owned_directory(WORK, ROOT)
+            fixture = prepare_fixture(ROOT, WORK / "fixture/server", WORK / "fixture/client")
         client_projects = {name: client_project(name) for name in ("PerfAlpha", "PerfBeta")}
-        paper = acquire_paper()
+        with journal.phase("paper-runtime"):
+            paper = acquire_paper()
         pin = load_pin()
         save("paper-build.json", {"minecraft": pin["minecraft"], "build": pin["build"],
                                  "downloads": {"server:default": {"url": pin["url"],
                                                                    "checksums": {"sha256": pin["sha256"]}}}})
-        digest = extra_fixture()
+        with journal.phase("expanded-fixture", extra_tables=EXTRA_TABLES) as record:
+            digest = extra_fixture()
+            record["fixture_sha256"] = digest
         manifest_path = ROOT / "ci-artifact/manifest.json"
         build_manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
         save("environment.json", {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or build_manifest.get("candidate_sha") or output(["git", "rev-parse", "HEAD"]).strip(),
@@ -407,21 +444,25 @@ def main():
             "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
             "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",
             "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2})
-        template = prepare_world()
+        with journal.phase("world-warmup"):
+            template = prepare_world()
         for i in range(TRIALS):
             # Counterbalance order to reduce systematic warm-cache bias.
             for enabled in ([False, True] if i % 2 == 0 else [True, False]):
-                run_trial(template, f"pair-{i+1}-{'enabled' if enabled else 'baseline'}",
-                          enabled, with_clients=(i == TRIALS - 1 and enabled))
-        report()
+                label = f"pair-{i+1}-{'enabled' if enabled else 'baseline'}"
+                with journal.phase("trial", trial=label, enabled=enabled):
+                    run_trial(template, label, enabled, with_clients=(i == TRIALS - 1 and enabled))
+        with journal.phase("report"):
+            report()
     finally:
-        for child in reversed(children):
-            if child.poll() is None:
-                try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                child.wait(timeout=10)
+        with journal.phase("final-cleanup"):
+            for child in reversed(children):
+                if child.poll() is None:
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    child.wait(timeout=10)
         # Retain owned client directories for failure diagnostics. The next run
         # validates their ownership before replacing them.
 

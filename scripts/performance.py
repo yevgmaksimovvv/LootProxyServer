@@ -86,30 +86,16 @@ def launch(cmd, cwd, log, env=None):
     return process
 
 
-def await_log(process, log, pattern, seconds=120, offset=0):
+def await_log(process, log, pattern, seconds=120, offset=0, *, deadline=None):
     with journal.phase("wait-log", log=log.name, pattern=pattern, deadline_seconds=seconds) as record:
-        started = time.monotonic()
-        deadline = started + seconds
-        next_progress = started + 10
-        data = ""
-        while time.monotonic() < deadline:
-            data = log.read_bytes()[offset:].decode(errors="replace")
-            if "SMOKE FIXTURE FAILURE" in data or "disconnected before assertions passed" in data:
-                raise RuntimeError(f"Fixture failed: {log}\n{data[-5000:]}")
-            match = re.search(pattern, data)
-            if match:
-                record["match"] = list(match.groups())
-                return match
-            if process.poll() is not None:
-                raise RuntimeError(f"Process exited {process.returncode}: {log}\n{data[-5000:]}")
-            current = time.monotonic()
-            if current >= next_progress:
-                print(f"PHASE WAIT log={log.name} pattern={pattern!r} "
-                      f"elapsed={current-started:.1f}s remaining={max(0, deadline-current):.1f}s "
-                      f"log_chars={len(data)}", flush=True)
-                next_progress = current + 10
-            time.sleep(0.1)
-        raise RuntimeError(f"Missing {pattern} in {log}\n{data[-5000:]}")
+        try:
+            match = wait_wave([(log.name, process, log, offset)], pattern, seconds,
+                              deadline=deadline)[log.name]
+        except WaveFailure as error:
+            record["unfinished"] = error.unfinished
+            raise
+        record["match"] = list(match.groups())
+        return match
 
 
 def stop(process, server=False):
@@ -254,20 +240,55 @@ def launch_client(project, name, screen="1280x720x24"):
     return proc, log, project
 
 
-def client_start(project, name):
-    with journal.phase("client-launch-to-driver", client=name, deadline_seconds=240, launcher="java"):
-        proc, log, project = launch_client(project, name)
-        await_log(proc, log, r"SMOKE: initialized explicit client driver", 240)
-    with journal.phase("client-initial-jei", client=name, deadline_seconds=180):
-        signal_file(project / "run/lootproxy-phase.txt", "initial")
-        await_log(proc, log, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180)
-    return proc, log, project
+def client_start_wave(clients, projects):
+    # No client is launched during the paired startup, steady or reload measurements.
+    with journal.phase("client-launch-wave", clients=len(projects), deadline_seconds=240) as record:
+        started = time.monotonic()
+        deadline = started + 240
+        record["completed"] = {}
+        launches = {}
+        for name, project in projects.items():
+            launches[project.name] = time.monotonic()
+            clients.append(launch_client(project, name))
+        def observed(name, match, data):
+            record["completed"][name] = {"elapsed_seconds": time.monotonic()-launches[name]}
+            journal.flush()
+        waits = [(project.name, proc, log, 0) for proc, log, project in clients]
+        try:
+            wait_wave(waits, r"SMOKE: initialized explicit client driver", 240,
+                      deadline=deadline, on_complete=observed)
+        except WaveFailure as error:
+            record["unfinished"] = error.unfinished
+            raise
+    with journal.phase("client-initial-wave", clients=len(clients), deadline_seconds=180) as record:
+        started = time.monotonic()
+        offsets = [log.stat().st_size for _, log, _ in clients]
+        record["completed"] = {}
+        for _, _, project in clients:
+            signal_file(project / "run/lootproxy-phase.txt", "initial")
+        def observed(name, match, data):
+            record["completed"][name] = {"elapsed_seconds": time.monotonic()-started}
+            journal.flush()
+        waits = [(project.name, proc, log, offset)
+                 for (proc, log, project), offset in zip(clients, offsets)]
+        try:
+            wait_wave(waits, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180,
+                      deadline=started+180, on_complete=observed)
+        except WaveFailure as error:
+            record["unfinished"] = error.unfinished
+            raise
+    return {project.name: time.monotonic() for _, _, project in clients}
 
 
-def transfers(clients, label, server_log):
-    # All clients are already logged in and verified through JEI. Synchronize an additional
-    # original ALI request after the server's 10-second cooldown has expired.
-    time.sleep(12)
+def transfers(clients, label, server_log, ready_since):
+    # Completion was observed after server request acceptance. Retain the conservative
+    # 12-second cooldown allowance, but credit elapsed idle time instead of sleeping twice.
+    with journal.phase("transfer-cooldown", wave=label) as record:
+        remaining = max(0, max(ready_since[project.name] for _, _, project in clients)
+                        + 12 - time.monotonic())
+        record["remaining_seconds"] = remaining
+        time.sleep(remaining)
+    deadline = time.monotonic() + 110
     start = now() + 2500
     offsets = [log.stat().st_size for _, log, _ in clients]
     server_offset = server_log.stat().st_size
@@ -288,13 +309,14 @@ def transfers(clients, label, server_log):
                 "decoded_loot_entries": int(entries), "sends": sends,
                 "completion_seconds": (int(b) - int(sends[0][0])) / 1000}
             journal.flush()
+            ready_since[name] = time.monotonic()
 
         waits = [(project.name, proc, log, offset)
                  for (proc, log, project), offset in zip(clients, offsets)]
         try:
             # One deadline includes the scheduled 2.5s start delay, three
             # original 30s attempts, and diagnostic/decoding margin.
-            wait_wave(waits, COMPLETE, 110, on_complete=observed)
+            wait_wave(waits, COMPLETE, 110, on_complete=observed, deadline=deadline)
         except WaveFailure as error:
             record["unfinished"] = error.unfinished
             raise
@@ -347,14 +369,13 @@ def run_trial(template, label, enabled, with_clients=False):
         time.sleep(2)
         gc_end = now()
         if with_clients:
-            for name in ("PerfAlpha", "PerfBeta"):
-                clients.append(client_start(client_projects[name], name))
+            ready_since = client_start_wave(clients, client_projects)
             phases["two_client_idle"] = (now(), now() + STEADY_SECONDS * 1000)
             time.sleep(STEADY_SECONDS)
             with journal.phase("transfer-wave", wave="single", clients=1):
-                phases["single_transfer"] = transfers(clients[:1], "single", log)
+                phases["single_transfer"] = transfers(clients[:1], "single", log, ready_since)
             with journal.phase("transfer-wave", wave="overlap", clients=2):
-                phases["two_transfers"] = transfers(clients, "overlap", log)
+                phases["two_transfers"] = transfers(clients, "overlap", log, ready_since)
             time.sleep(2)
         with journal.phase("trial-cleanup", trial=label):
             stop_groups([(project.name, client) for client, _, project in clients])
@@ -448,6 +469,7 @@ def report():
 
 
 def initial_sync(clients, phase, server_log):
+    deadline = time.monotonic() + 180
     offsets = [log.stat().st_size for _, log, _ in clients]
     server_offset = server_log.stat().st_size
     for _, _, project in clients:
@@ -472,7 +494,7 @@ def initial_sync(clients, phase, server_log):
         waits = [(project.name.removeprefix("perf-"), proc, log, offset)
                  for (proc, log, project), offset in zip(clients, offsets)]
         try:
-            wait_wave(waits, pattern, 180, on_complete=observed)
+            wait_wave(waits, pattern, 180, on_complete=observed, deadline=deadline)
         except WaveFailure as error:
             record["unfinished"] = error.unfinished
             raise
@@ -484,11 +506,11 @@ def initial_sync(clients, phase, server_log):
 def disconnect_wave(proc, server_log, clients, phase):
     waits = [(project.name, client, log, log.stat().st_size) for client, log, project in clients]
     server_offset = server_log.stat().st_size
-    signal_file(fixture.server / "lootproxy-command.txt", f"perf-disconnect:{len(clients)}")
     deadline = time.monotonic() + 60
-    await_log(proc, server_log, rf"PERF DISCONNECTED {len(clients)}\b", 60, server_offset)
+    signal_file(fixture.server / "lootproxy-command.txt", f"perf-disconnect:{len(clients)}")
+    await_log(proc, server_log, rf"PERF DISCONNECTED {len(clients)}\b", 60, server_offset, deadline=deadline)
     wait_wave(waits, rf"SMOKE: disconnected after assertions \[{re.escape(phase)}\]",
-              max(0.001, deadline - time.monotonic()))
+              60, deadline=deadline)
 
 
 def measure_vanilla():
@@ -540,7 +562,7 @@ def run_concurrency(count, candidate):
                                    .replace("simulationDistance:5", "simulationDistance:2"))
                 clients.append(launch_client(project, name, "640x480x24"))
             waits = [(project.name, client, client_log, 0) for client, client_log, project in clients]
-            wait_wave(waits, r"SMOKE: initialized explicit client driver", max(0.001, deadline-time.monotonic()))
+            wait_wave(waits, r"SMOKE: initialized explicit client driver", 240, deadline=deadline)
         for mode in ("ordinary", "expanded"):
             if mode == "expanded":
                 with journal.phase("expanded-fixture", extra_tables=EXTRA_TABLES):
@@ -556,10 +578,11 @@ def run_concurrency(count, candidate):
             save("concurrency.json", evidence)
             start = now()
             row["initial"] = initial_sync(clients, phase, log)
+            ready_since = {project.name: time.monotonic() for _, _, project in clients}
             bounds[(mode, "initial")] = (start, max(c["jei_ready_ms"] for c in row["initial"]["clients"]))
             save("concurrency.json", evidence)
             with journal.phase("transfer-wave", wave=mode, clients=count):
-                bounds[(mode, "explicit")] = transfers(clients, mode, log)
+                bounds[(mode, "explicit")] = transfers(clients, mode, log, ready_since)
             row["explicit"] = network[mode]
             save("concurrency.json", evidence)
             with journal.phase("disconnect-wave", wave=phase, clients=count):

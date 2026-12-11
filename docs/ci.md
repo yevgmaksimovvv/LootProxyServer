@@ -12,44 +12,38 @@
 
 The performance schedule runs every Monday at 03:00 UTC. Manual runs can target an explicit commit SHA; otherwise they use the selected branch head. The scheduled/manual orchestrator is separate from the reusable performance runner: it builds once and passes the exact artifact and SHA to the runner. The orchestrator reads the optional dispatch SHA from `github.event.inputs`; the reusable runner alone uses the `inputs` context, which GitHub exposes to reusable and manually triggered workflows but not to `schedule` events.
 
-## Job dependency graph
+## Job dependency graph and required contract
 
 ~~~mermaid
 flowchart TD
+  changes --> docs[docs-only check]
   changes --> build
+  changes --> runtime[prepare-runtime]
   build --> happy[integration-happy-path]
+  runtime --> happy
   build --> failure[integration-failure-recovery]
-  build --> perf[performance runner, conditional]
-  happy --> gate[fast-gate]
+  runtime --> failure
+  build --> perf[performance, full scope]
+  runtime --> perf
+  changes --> gate[fast-gate]
+  docs --> gate
+  happy --> gate
   failure --> gate
   perf --> gate
   gate --> release[release, main only]
 ~~~
 
-| Job | Depends on | Purpose |
-| --- | --- | --- |
-| changes | — | Candidate SHA and performance-path decision |
-| build | changes | Single producer of the verified artifact |
-| integration-happy-path | changes, build | Initial sync, reconnect and datapack reload |
-| integration-failure-recovery | changes, build | Failed rebuild, stale-data absence and recovery |
-| performance | changes, build; conditional | Full benchmark on a separate runner |
-| fast-gate | All applicable jobs | Stable required status check |
-| release | changes, build, fast-gate; main only | Publish the exact verified candidate |
+On pull_request, candidate is the GitHub proposed merge SHA, not PR head. The changes job verifies its two parents against the event base and head and records all three identities. Scope comes from the NUL-delimited raw base...head diff; main pushes always run the full suite. All artifact producers/consumers use the candidate SHA.
 
-## Required pull-request contract
+| Scope | Docs | Build + runtime | Both real integration jobs | Performance |
+| --- | --- | --- | --- | --- |
+| docs | Required | Skip | Skip | Skip |
+| ordinary | Skip | Required | Required | Skip |
+| full | Skip | Required | Required | Required |
 
-Every pull request runs:
+Docs-only permits ordinary modifications to README.md or CHANGELOG.md without changed code spans, fenced code blocks or raw tags. The lightweight check verifies UTF-8, existing in-repository relative links and URL syntax; it does not depend on availability of external websites. The ordinary code path is deliberately limited to modifications of the three known native unit-test files: build, static/unit/distribution checks and both original-client integrations remain required. New files, unknown paths, mixed scopes, renames, deletions, mode changes, relevant instructions, production, workflow, runtime and dependency changes use full scope. Scope and gate decisions have deterministic tests.
 
-1. changes — resolves the exact PR head SHA and decides whether full performance validation applies. This job always runs; there are no workflow-level path filters.
-2. build — builds the pinned upstream and bridge once, runs unit tests and static analysis, compiles the smoke fixture, validates distribution contents and uploads LootProxyServer-build.
-3. integration-happy-path — independently verifies initial synchronization, JEI parity, reconnect and successful datapack reload.
-4. integration-failure-recovery — independently verifies an initial snapshot, failed rebuild, stale-data absence, two complete upstream retry cycles and recovery.
-5. performance — calls the reusable runner only when the PR changes performance-sensitive production code, Gradle/build configuration, integration fixtures, benchmark scripts or workflow definitions.
-6. fast-gate — stable aggregator. It fails if any required job fails or is unexpectedly skipped. It accepts a skipped performance job only when changes explicitly marked performance as not required.
-
-CI / fast-gate is the single status check to require in branch protection. Do not require the conditional performance job directly: its intentional skip on ordinary PRs is part of the contract. Workflow files deliberately avoid path filters so the aggregator always reports a result.
-
-Performance-sensitive paths include bridge and agent sources, Gradle/properties/quality configuration, integration/**, benchmark and smoke scripts, the artifact manifest utility and .github/workflows/**.
+The strict Protect main ruleset is unchanged. The stable required fast-gate always evaluates every required job and accepts only explicitly authorized skips. Existing release tags are resolved to their actual commit; publication is intentionally skipped if a tag already exists, not attributed to the newly validated candidate. No release rebuild occurs.
 
 ## Build artifact contract
 
@@ -78,7 +72,7 @@ Abbreviated manifest example (the real artifact map contains all 11 files):
 }
 ~~~
 
-smoke.py expects the fixture JAR to exist before it starts. Its scenario selector lets the two integration jobs run independently without sharing server/client state. The benchmark runs baseline/enabled pairs and its single-client/two-client phases sequentially on one isolated runner. Only the two-client phase intentionally overlaps client transfers. The reusable workflow is the seam for scenario-specific dispatch or a matrix in the follow-up performance work; this change does not treat timings from different runners as paired measurements. The always-uploaded performance-evidence artifact contains result files and process logs; the larger disposable workspace is uploaded only when the benchmark job fails.
+smoke.py expects the fixture JAR to exist before it starts. Its scenario selector lets the two integration jobs run independently without sharing server/client state. The benchmark runs baseline/enabled pairs and its single-client/two-client phases sequentially on one isolated runner. Only the two-client phase intentionally overlaps client transfers. The reusable workflow is the seam for scenario-specific dispatch or a matrix in the follow-up performance work; this change does not treat timings from different runners as paired measurements. The always-uploaded performance-evidence artifact contains result files, evaluation and diagnostics; on failure selected game logs/crash reports are uploaded, not the full game workspace.
 
 ## Headless graphics runtime
 
@@ -100,7 +94,7 @@ Caching exact package archives is the selected optimization. A prepared runner i
 
 ## Triggers and release validation
 
-- Pull request: correctness gate on every change; full performance only for the paths above.
+- Pull request: conservative docs/ordinary/full scope as above; fast-gate always runs.
 - Push to main: correctness gate and full performance for that exact commit SHA. The release job is downstream of fast-gate, so a release candidate cannot be published without successful performance validation.
 - Manual performance dispatch: build once, then run the full benchmark for the selected SHA.
 - Weekly schedule: build the current default-branch SHA once, then run the full benchmark.
@@ -109,7 +103,7 @@ CI concurrency cancels obsolete PR/ref runs when newer commits arrive. The stand
 
 ## Gradle execution and caching
 
-gradle/actions/setup-gradle@v4 remains the only Gradle User Home cache. Build artifacts are transferred separately with Actions artifacts; no second cache is added for the same Gradle files.
+The pinned Node 24 setup-gradle action remains the only Gradle User Home cache. Build artifacts are transferred separately with Actions artifacts; no second cache is added for the same Gradle files.
 
 Each reusable integration invocation has a single-value scenario matrix. The matrix value participates in the setup-gradle cache key, separating happy-path and failure/recovery Gradle User Home entries even on the same candidate SHA. Shared immutable dependency entries may still be deduplicated by setup-gradle. No additional Gradle cache is introduced.
 
@@ -127,7 +121,7 @@ Fabric/Loom's `prepareClientRuntime` resolves the real client classpath, compile
 
 Integration and benchmark diagnostics include runner/image identity, acquisition and APT logs, cache restore state, preparation durations, game logs and return codes; failure artifacts contain selected logs rather than whole game directories. The build remains the only production build-cache owner; client consumers exclude the native build-cache directory and only the main happy-path job writes a client Gradle cache. The existing per-scenario isolation remains. Actual byte and duration improvements require comparable cold/warm runs.
 
-The build and Fabric client smoke tasks use Gradle's build cache and allow daemon reuse within their isolated runner. Configuration cache remains disabled: the pinned Paperweight/Loom task graph has not been demonstrated compatible with it in this repository, and the isolated jobs do not share project configuration-cache state. Do not enable it without a dedicated compatibility run.
+Branches prefixed ci-cold/ opt out of setup-gradle and APT archive caching (no cache deletion). Warm runs use default permitted caches. The runner's preinstalled tool cache is not claimed to be empty. The build and Fabric client smoke tasks use Gradle's build cache and allow daemon reuse within their isolated runner. Configuration cache remains disabled: the pinned Paperweight/Loom task graph has not been demonstrated compatible with it in this repository, and the isolated jobs do not share project configuration-cache state. Do not enable it without a dedicated compatibility run.
 
 ## Baseline and target
 
@@ -213,3 +207,11 @@ Post-merge [run #48583251357](https://github.com/yevgmaksimovvv/LootProxyServer/
 - [Gradle build cache](https://docs.gradle.org/9.7.1/userguide/build_cache.html)
 - [Gradle configuration cache](https://docs.gradle.org/9.7.1/userguide/configuration_cache.html)
 - [Gradle daemon](https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html)
+
+## Reproducibility and current follow-up evidence
+
+The checked-in runtime-dependencies.json records the unchanged toolchain, upstream commit, Paper identity, mod versions and official digests. validate_pins.py rejects divergent static declarations and mutable external action refs. The external actions use release commits for Node 24 (checkout 7.0.1, setup-java 6.3.0, setup-gradle 6.4.1, upload-artifact 7.0.2, download-artifact 8.0.2 and cache 6.1.0). Their release tags and action runtime declarations were inspected before pinning; CI must validate their behavior. The agent runtimeClasspath lock is based on the resolved two-artifact graph in run #48817339723. Complete native/client locking and dependency-verification metadata still require audited resolution of the Paperweight/Loom/plugin graph; do not generate or trust unchecked verification metadata. The upstream checkout is verified by the build manifest; the upstream source is not modified.
+
+Follow-up run [#48815312666](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48815312666) (head 601ee1f7103f121d1880ffc8d4419fbf4c50b24c) passed full CI after the direct launcher, 556s. [#48817339723](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48817339723) (head 720ffeef5ff6cd341df249eb0a4c9fd26d6bc516) passed full CI after runtime preparation, 572s. Both precede the synthetic-merge contract and cannot count as new ordinary cold/warm acceptance samples. Runner image in the second run was ubuntu-26.04 / 20261129.15.1. Its runtime producer acquired JEI (7,142,239 bytes), Mezz Config (390,537 bytes) and JRei (2,113,637 bytes); transferred artifact was 7,535,601 bytes (JEI + Mezz + manifest). JRei remained direct-official because embedded redistribution evidence was insufficient. The build restored a 977,066,999-byte primary Gradle cache; happy-path and failure/recovery restored 970,696,541 and 961,910,995-byte primary entries, respectively, in addition to shared Gradle cache entries. The old restore keys still selected broad caches, so the intended narrower cache savings are not established. Happy-path graphics install was 14.692s; failure/recovery 7.665s. Actual unavailable-state client assertion took 181.178s, consistent with two complete upstream retry cycles. Do not shorten it.
+
+Acceptance remains open until the final candidate's full PR checks, docs-only check, three ordinary cold and three ordinary warm samples (same image; record cache bytes, hits and all failed/cancelled attempts) and post-merge exact main SHA have been verified. Historical docs-only timings under the previous contract are reference data, not substitutes for ordinary code measurements. The target remains median <= 480s; docs-only <= 60s, ordinary 180–300s and full 420–540s are objectives, not measured promises.

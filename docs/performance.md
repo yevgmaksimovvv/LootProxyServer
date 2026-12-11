@@ -33,3 +33,18 @@ These are simulated ideal bounds, not network throughput measurements. At 16 MiB
 ## Interpretation
 
 Use the generated paired-trial report for measured variability and the network JSON for the actual tested envelope. CI hardware, software rendering, loopback transport, idle flat world, finite fixture complexity, and short sampling windows limit generalization. No wall-clock performance threshold is asserted. An overlapping-request or integrity failure is reported rather than silently relaxing the test. Before changing the sender, investigate whether real snapshots approach the timeout envelope; consider a separately reviewed scheduling or retry strategy only if measured workload justifies it.
+
+## Regression evidence policy
+
+The evaluator consumes trials.json, network.json, environment.json and paper-build.json. It checks exact candidate and checkout, Paper 272 identity, the six counterbalanced trials, finite measurements and nonempty distributions, real server request evidence, decoded entries, same snapshot hash/size and observed two-client overlap. Missing or invalid evidence and an exhausted first upstream 30-second transfer window fail the performance job. evaluation.json distinguishes invalid, regression, inconclusive and pass.
+
+Paired metrics cover startup/reload-to-ready, steady p95 MSPT and TPS loss, post-GC heap/RSS and process peak RSS; a calibrated budget must define the maximum paired median delta and maximum baseline range per metric for the same fixture/build identity. Noise beyond that range is inconclusive, not a pass. Without reviewed budgets the evaluator reports inconclusive explicitly and enforces evidence integrity and the transfer deadline only. Use --budget and --require-calibrated only after comparable historical data have been reviewed. Do not silently replace the reference on a regression.
+
+Reference observations on ubuntu-26.04 / 20261129.15.1, Paper 26.3-272-d749869:
+
+| Full benchmark run | Paired startup delta range (ms) | Paired reload delta range (ms) | Steady enabled p95 MSPT range | Slowest overlap (s) |
+| --- | ---: | ---: | ---: | ---: |
+| [48806426010](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48806426010/job/150058987976) | 2016–2511 | 508–990 | 0.565–0.813 | 0.710 |
+| [48815312666](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48815312666/job/150090255360) | 2365–3951 | 1001–1924 | 0.579–0.648 | 0.722 |
+
+The startup/reload absolute measurements differ significantly between runs on the same image, despite identical production code. These are preliminary references rather than calibrated regression budgets. A 20 TPS target implies a 50 ms tick budget; operational timeout margin is measured against the actual 30-second ALI request window. Validate reference repeatability and choose reviewed budgets before requiring calibrated pass; detailed independent 1/2/5/10-client and capacity work belongs to #16. Paired trials remain sequential on one runner.

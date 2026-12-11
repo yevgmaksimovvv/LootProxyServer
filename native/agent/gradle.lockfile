@@ -1,0 +1,5 @@
+# Agent runtimeClasspath resolution recorded in CI run 48817339723.
+# Update only after reviewing dependency resolution.
+net.fabricmc:access-widener:2.1.0=runtimeClasspath
+org.ow2.asm:asm:9.10.1=runtimeClasspath
+empty=

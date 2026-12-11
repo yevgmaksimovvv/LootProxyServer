@@ -45,6 +45,7 @@ jobs:
           CANDIDATE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          python3 scripts/validate_pins.py
           python3 scripts/ci_policy.py scope | tee -a "$GITHUB_STEP_SUMMARY"
           python3 -m unittest discover -s scripts -p 'test_ci_policy.py' -v
 

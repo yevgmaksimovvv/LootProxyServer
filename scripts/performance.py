@@ -363,7 +363,7 @@ def report():
         lines.append(f"\n- {phase}: {json.dumps(final['windows'][phase])}")
     for group, values in network.items():
         lines.append(f"\n{group}: " + ", ".join(f"{r['client']}: {r['completion_seconds']:.3f}s, {r['attempts']} attempt(s), {r['bytes']} bytes" for r in values["clients"]))
-    smoke_log = ROOT / "paper-fixture.log"
+    smoke_log = ROOT / "paper-smoke.log"
     if smoke_log.is_file():
         small = re.search(SNAPSHOT, smoke_log.read_text())
         if small:
@@ -420,10 +420,8 @@ def main():
                 except ProcessLookupError:
                     pass
                 child.wait(timeout=10)
-        for name in ("PerfAlpha", "PerfBeta"):
-            directory = ROOT / "integration" / ("perf-" + name)
-            if directory.exists():
-                shutil.rmtree(directory)
+        # Retain owned client directories for failure diagnostics. The next run
+        # validates their ownership before replacing them.
 
 
 if __name__ == "__main__":

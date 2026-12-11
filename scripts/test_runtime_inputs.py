@@ -86,6 +86,35 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(fetch.call_count, 3)
             self.assertFalse(path.exists())
 
+    def test_manifest_rejects_missing_corrupt_or_wrong_candidate(self):
+        self.inputs()
+        from ci_runtime import prepare, verify, MANIFEST
+        from runtime_inputs import load_dependencies
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pins = load_dependencies()
+            contents = b"fixture"
+            pin = {"filename": "mod.jar", "url": "https://example.invalid/mod.jar",
+                   "algorithm": "sha256", "digest": hashlib.sha256(contents).hexdigest(),
+                   "license_source": "https://example.invalid/LICENSE"}
+            pins["mods"] = {"test": pin}
+            def acquire_fake(_pin, path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(contents)
+                return path
+            with patch("ci_runtime.load_dependencies", return_value=pins), patch("ci_runtime.acquire", side_effect=acquire_fake), patch("ci_runtime.transfer_license", return_value="LICENSE"):
+                manifest = prepare(root, "a" * 40)
+                self.assertEqual(manifest["dependencies"]["test"]["mode"], "artifact")
+                with self.assertRaises(RuntimeError):
+                    verify(root, "b" * 40)
+                jar = root / MANIFEST.parent / "mod.jar"
+                jar.write_bytes(b"corrupt")
+                with self.assertRaises(RuntimeError):
+                    verify(root, "a" * 40)
+                jar.unlink()
+                with self.assertRaises(RuntimeError):
+                    verify(root, "a" * 40)
+
     def test_license_evidence_rejects_minecraft_and_unknown_content(self):
         self.inputs()
         from ci_runtime import transfer_license

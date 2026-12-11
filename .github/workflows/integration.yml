@@ -16,6 +16,11 @@ on:
         required: true
         type: string
 
+      runtime_artifact_name:
+        description: Verified CI-only runtime artifact.
+        required: true
+        type: string
+
 permissions:
   contents: read
 
@@ -32,6 +37,14 @@ jobs:
           ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
 
+      - name: Record runner identity
+        shell: bash
+        run: |
+          mkdir -p ci-diagnostics
+          printf 'ImageOS=%s\nImageVersion=%s\nRunnerOS=%s\nRunnerArch=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$RUNNER_OS" "$RUNNER_ARCH" > ci-diagnostics/runner.txt
+          uname -a >> ci-diagnostics/runner.txt
+          find /etc/apt/sources.list.d -maxdepth 1 -type f -printf '%f\n' >> ci-diagnostics/runner.txt
+
       - uses: actions/download-artifact@v4
         with:
           name: ${{ inputs.artifact_name }}
@@ -42,6 +55,20 @@ jobs:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.runtime_artifact_name }}
+          path: ci-runtime
+
+      - name: Verify runtime artifact
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          python3 scripts/ci_runtime.py verify --candidate-sha "$CANDIDATE_SHA" 2>&1 | tee ci-diagnostics/runtime-verify.log
+          cp ci-runtime/manifest.json ci-diagnostics/runtime-manifest.json
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -50,6 +77,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.7.1'
+          cache-read-only: ${{ inputs.scenario != 'happy-path' || github.ref != 'refs/heads/main' }}
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
 
       - name: Setup headless graphics dependencies
         uses: ./.github/actions/setup-headless-graphics
@@ -57,9 +87,20 @@ jobs:
       - name: Run original ALI/ACI + JEI integration
         env:
           LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          LOOTPROXY_RUNTIME_REQUIRED: '1'
           LOOTPROXY_SMOKE_SCENARIO: ${{ matrix.scenario }}
           LIBGL_ALWAYS_SOFTWARE: '1'
-        run: python3 scripts/smoke.py
+        shell: bash
+        run: |
+          set -o pipefail
+          java -version 2>&1 | tee ci-diagnostics/java.txt
+          gradle --version | tee ci-diagnostics/gradle.txt
+          dpkg-query -W libegl-mesa0 mesa-vulkan-drivers xvfb | tee ci-diagnostics/graphics.txt
+          set +e
+          python3 scripts/smoke.py 2>&1 | tee ci-diagnostics/smoke.log
+          status=${PIPESTATUS[0]}
+          echo "Harness return code: $status" | tee ci-diagnostics/return-code.txt
+          exit "$status"
 
       - name: Upload integration logs and diagnostics
         if: always()
@@ -67,6 +108,7 @@ jobs:
         with:
           name: integration-${{ matrix.scenario }}-logs
           path: |
+            ci-diagnostics/
             paper-smoke.log
             fabric-smoke.log
             integration/server/run/logs/latest.log

@@ -175,6 +175,7 @@ def main():
             except subprocess.TimeoutExpired:
                 try: os.killpg(p.pid,signal.SIGKILL)
                 except ProcessLookupError: pass
+                p.wait(timeout=10)
 
 
 if __name__ == "__main__":

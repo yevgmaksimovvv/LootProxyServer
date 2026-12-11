@@ -25,9 +25,16 @@ jobs:
       candidate_sha: ${{ github.event.inputs.candidate_sha || github.sha }}
       artifact_name: LootProxyServer-build
 
+  prepare-runtime:
+    uses: ./.github/workflows/runtime.yml
+    with:
+      candidate_sha: ${{ github.event.inputs.candidate_sha || github.sha }}
+      artifact_name: LootProxyServer-runtime
+
   benchmark:
-    needs: build
+    needs: [build, prepare-runtime]
     uses: ./.github/workflows/performance-run.yml
     with:
       candidate_sha: ${{ needs.build.outputs.candidate_sha }}
       artifact_name: ${{ needs.build.outputs.artifact_name }}
+      runtime_artifact_name: LootProxyServer-runtime

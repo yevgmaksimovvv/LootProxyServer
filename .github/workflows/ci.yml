@@ -63,35 +63,46 @@ jobs:
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
       artifact_name: LootProxyServer-build
 
+  prepare-runtime:
+    needs: changes
+    uses: ./.github/workflows/runtime.yml
+    with:
+      candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
+      artifact_name: LootProxyServer-runtime
+
   integration-happy-path:
-    needs: [changes, build]
+    needs: [changes, build, prepare-runtime]
     uses: ./.github/workflows/integration.yml
     with:
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
       artifact_name: ${{ needs.build.outputs.artifact_name }}
+      runtime_artifact_name: LootProxyServer-runtime
       scenario: happy-path
 
   integration-failure-recovery:
-    needs: [changes, build]
+    needs: [changes, build, prepare-runtime]
     uses: ./.github/workflows/integration.yml
     with:
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
       artifact_name: ${{ needs.build.outputs.artifact_name }}
+      runtime_artifact_name: LootProxyServer-runtime
       scenario: failure-recovery
 
   performance:
-    needs: [changes, build]
+    needs: [changes, build, prepare-runtime]
     if: needs.changes.outputs.performance_required == 'true'
     uses: ./.github/workflows/performance-run.yml
     with:
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
       artifact_name: ${{ needs.build.outputs.artifact_name }}
+      runtime_artifact_name: LootProxyServer-runtime
 
   fast-gate:
     if: always()
     needs:
       - changes
       - build
+      - prepare-runtime
       - integration-happy-path
       - integration-failure-recovery
       - performance
@@ -102,6 +113,7 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           BUILD_RESULT: ${{ needs.build.result }}
+          RUNTIME_RESULT: ${{ needs.prepare-runtime.result }}
           HAPPY_RESULT: ${{ needs.integration-happy-path.result }}
           FAILURE_RESULT: ${{ needs.integration-failure-recovery.result }}
           PERFORMANCE_RESULT: ${{ needs.performance.result }}
@@ -113,6 +125,7 @@ jobs:
 
           [[ "$CHANGES_RESULT" == "success" ]] || failures+=("changes: $CHANGES_RESULT")
           [[ "$BUILD_RESULT" == "success" ]] || failures+=("build: $BUILD_RESULT")
+          [[ "$RUNTIME_RESULT" == "success" ]] || failures+=("prepare-runtime: $RUNTIME_RESULT")
           [[ "$HAPPY_RESULT" == "success" ]] || failures+=("integration-happy-path: $HAPPY_RESULT")
           [[ "$FAILURE_RESULT" == "success" ]] || failures+=("integration-failure-recovery: $FAILURE_RESULT")
 

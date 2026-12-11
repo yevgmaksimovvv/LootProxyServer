@@ -8,6 +8,8 @@ gradle -p native build smokeFixtureJar
 python3 scripts/performance.py
 ```
 
+Fixture and client preparation run explicitly before the paired measurements; importing the harness has no side effects. The two real clients launch with prepared local Loom inputs in Gradle offline mode. Paper bootstrap remains a separate network dependency.
+
 The CI job uploads `performance-evidence` with the exact checkout SHA, software/runner metadata, paired trial measurements, tick and RSS samples, server and client logs, and a generated report. The regular integration and distribution tests remain required.
 
 ## Method

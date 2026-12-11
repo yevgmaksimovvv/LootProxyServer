@@ -25,6 +25,30 @@ final class PerformanceClient {
     private CompletableFuture<byte[]> pending;
     private long started;
     private int attempts;
+    private String phase = "initial";
+    private boolean initialObserved;
+
+    void reset(String nextPhase) {
+        phase = nextPhase;
+        initialObserved = false;
+        pending = null;
+    }
+
+    boolean observeInitial() {
+        if (initialObserved) return true;
+        try {
+            var promise = activePromise();
+            if (!promise.isDone() || promise.isCompletedExceptionally()) return false;
+            byte[] data = promise.join();
+            LOG.info("PERF INITIAL DATA {} {} {} {}", phase, System.currentTimeMillis(), data.length,
+                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data)));
+            initialObserved = true;
+            return true;
+        } catch (Exception e) {
+            LOG.error("SMOKE FIXTURE FAILURE: initial data observation", e);
+            throw new IllegalStateException(e);
+        }
+    }
 
     void tick(Minecraft client) {
         try {
@@ -44,7 +68,8 @@ final class PerformanceClient {
                 try {
                     LootDataReader.decode(registry, buffer, loot, trades);
                     if (buffer.isReadable() || !loot.containsKey(Identifier.parse("minecraft:entities/zombie"))
-                            || !loot.containsKey(Identifier.parse("lootproxy_perf:chests/perf_aaaa"))
+                            || loot.containsKey(Identifier.parse("lootproxy_perf:chests/perf_aaaa"))
+                            == phase.startsWith("perf-ordinary-")
                             || trades.isEmpty()) throw new IllegalStateException("Incomplete decoded snapshot");
                 } finally {
                     buffer.release();
@@ -63,12 +88,16 @@ final class PerformanceClient {
     }
 
     @SuppressWarnings("unchecked")
-    private void request() throws ReflectiveOperationException {
+    private CompletableFuture<byte[]> activePromise() throws ReflectiveOperationException {
         var registry = PluginManager.getInstance().clientRegistry;
-        registry.clearReceivedData();
         var field = CoreClientRegistry.class.getDeclaredField("activeDataPromise");
         field.setAccessible(true);
-        pending = ((AtomicReference<CompletableFuture<byte[]>>) field.get(registry)).get();
+        return ((AtomicReference<CompletableFuture<byte[]>>) field.get(registry)).get();
+    }
+
+    private void request() throws ReflectiveOperationException {
+        PluginManager.getInstance().clientRegistry.clearReceivedData();
+        pending = activePromise();
         started = System.currentTimeMillis();
         attempts++;
         LOG.info("PERF SEND {} {}", started, attempts);

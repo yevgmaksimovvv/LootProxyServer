@@ -1,5 +1,7 @@
 """Observe an entire benchmark wave against one monotonic deadline."""
 import json
+import os
+import signal
 import re
 import time
 
@@ -58,3 +60,35 @@ def wait_wave(waits, pattern, seconds, *, on_complete=None, clock=time.monotonic
                   f"pending={','.join(pending)}", flush=True)
             next_progress = current + 10
         sleep(min(0.1, deadline-current))
+
+
+def stop_groups(processes, term_seconds=15, kill_seconds=10, *, clock=time.monotonic,
+                sleep=time.sleep, signal_group=os.killpg):
+    """Signal all children together; bound cleanup independently of client count."""
+    pending = {name: proc for name, proc in processes if proc.poll() is None}
+
+    def send(sig):
+        for proc in pending.values():
+            try:
+                signal_group(proc.pid, sig)
+            except ProcessLookupError:
+                pass
+
+    def drain(seconds):
+        deadline = clock() + seconds
+        while pending:
+            for name, proc in list(pending.items()):
+                if proc.poll() is not None:
+                    del pending[name]
+            remaining = deadline - clock()
+            if not pending or remaining <= 0:
+                return
+            sleep(min(0.1, remaining))
+
+    send(signal.SIGTERM)
+    drain(term_seconds)
+    if pending:
+        escalated = list(pending)
+        send(signal.SIGKILL)
+        drain(kill_seconds)
+        raise RuntimeError(f"Unclean client shutdown: {escalated}; still active: {list(pending)}")

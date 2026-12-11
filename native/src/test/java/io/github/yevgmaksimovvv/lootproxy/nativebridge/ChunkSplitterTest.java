@@ -30,3 +30,4 @@ class ChunkSplitterTest {
         assertThrows(IllegalArgumentException.class, () -> ChunkSplitter.split(List.of(new byte[1]), 0, 10));
     }
 }
+// Repeat the unchanged ordinary checks with the reviewed snapshot checksum aliases.

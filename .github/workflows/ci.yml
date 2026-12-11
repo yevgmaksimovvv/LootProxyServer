@@ -154,7 +154,11 @@ jobs:
           python3 scripts/ci_policy.py gate
 
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # The full gate permits the intentionally skipped docs ancestor.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          needs.changes.result == 'success' && needs.build.result == 'success' &&
+          needs.fast-gate.result == 'success' }}
     needs: [changes, build, fast-gate]
     runs-on: ubuntu-26.04
     permissions:

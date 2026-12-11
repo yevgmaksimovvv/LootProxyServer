@@ -1,0 +1,78 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from ci_policy import DOCS, GAME_JOBS, UNIT_TESTS, classify, determine, gate_failures, validate_docs
+
+
+def entry(path, status="M", mode="100644"):
+    return f":100644 {mode} {'a'*40} {'b'*40} {status}\0{path}\0".encode()
+
+
+class ScopeTests(unittest.TestCase):
+    def test_docs(self):
+        self.assertEqual(classify(entry("README.md") + entry("CHANGELOG.md"))[:2], ("docs", False))
+
+    def test_known_unit_only(self):
+        self.assertEqual(classify(entry(sorted(UNIT_TESTS)[0]))[:2], ("ordinary", False))
+
+    def test_conservative(self):
+        for raw in (b"", b"invalid", entry("README.md", "D"), entry("README.md", "R100") + b"CHANGELOG.md\0",
+                    entry("README.md", "C100") + b"CHANGELOG.md\0", entry("README.md", mode="120000"),
+                    entry("README.md", mode="100755"), entry("docs/ci.md"), entry("AGENTS.md"),
+                    entry("scripts/shared.py"), entry("native/build.gradle"), entry("unknown"),
+                    entry("README.md") + entry(sorted(UNIT_TESTS)[0]), entry("README.md\nfoo"),
+                    entry("README.md") + entry("README.md"), entry("README.md")[:-1]):
+            with self.subTest(raw=raw):
+                self.assertEqual(classify(raw)[:2], ("full", True))
+
+    def test_main_and_merge_identity(self):
+        sha, base, head = "a"*40, "b"*40, "c"*40
+        with patch("ci_policy.git", side_effect=[sha.encode()]):
+            self.assertEqual(determine("push", sha, "", "")["scope"], "full")
+        with patch("ci_policy.git", side_effect=[sha.encode(), f"{base} {head}".encode(), entry("README.md"), base.encode(), b"# Old", b"# New"]) as git:
+            self.assertEqual(determine("pull_request", sha, head, base)["scope"], "docs")
+            self.assertEqual(git.call_args_list[2].args[-1], base + "..." + head)
+        with patch("ci_policy.git", side_effect=[sha.encode(), head.encode()]):
+            with self.assertRaises(RuntimeError):
+                determine("pull_request", sha, head, base)
+
+
+class GateTests(unittest.TestCase):
+    def test_valid_and_invalid_results(self):
+        for scope in ("docs", "ordinary", "full"):
+            required = "true" if scope == "full" else "false"
+            results = {"changes": "success", "docs": "success" if scope == "docs" else "skipped",
+                       **{job: "skipped" if scope == "docs" else "success" for job in GAME_JOBS},
+                       "performance": "success" if scope == "full" else "skipped"}
+            self.assertEqual(gate_failures(scope, required, results), [])
+            for job in results:
+                for status in ("failure", "cancelled", "skipped", "success", None):
+                    if status == results[job]:
+                        continue
+                    invalid = dict(results)
+                    if status is None:
+                        invalid.pop(job)
+                    else:
+                        invalid[job] = status
+                    self.assertTrue(gate_failures(scope, required, invalid), (scope, job, status))
+        self.assertTrue(gate_failures("", "", {}))
+        self.assertTrue(gate_failures("full", "false", {}))
+
+    def test_docs_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "LICENSE").write_text("license")
+            doc = root / "README.md"
+            doc.write_text("# Project\n[license](LICENSE)\n[site](https://example.org)")
+            validate_docs(root, ["README.md"])
+            doc.write_text("[missing](missing.md)")
+            with self.assertRaises(RuntimeError):
+                validate_docs(root, ["README.md"])
+            with self.assertRaises(RuntimeError):
+                validate_docs(root, ["AGENTS.md"])
+
+
+if __name__ == "__main__":
+    unittest.main()

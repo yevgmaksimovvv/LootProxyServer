@@ -58,14 +58,14 @@ Requires JDK 25 and Gradle 9.7.1.
 ```sh
 git clone https://github.com/yanny7/AdvancedLootInfo.git upstream
 git -C upstream checkout c8818b43eb006f68c342e40096ff1efa3e120fd9
-gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar
+gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar -Pneoforge_enabled=false -Pforge_enabled=false
 gradle -p native build smokeFixtureJar
 python3 scripts/smoke.py
 ```
 
 The build includes PMD, CPD and SpotBugs checks for project-owned Java code. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
 
-The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The integration fixture starts a loopback Paper server and a Fabric client with the original ALI/ACI mods; it checks representative vanilla and datapack loot and villager trades through the original JEI index, including weighted and nested drops, quantities and stale entries. See the [integration coverage matrix](docs/integration-coverage.md) for the exact cases and limitations.
+The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The integration fixture directly launches the [pinned Paper 26.3 build 272](scripts/runtime-dependencies.json) with Java 25 and starts a Fabric client with the original ALI/ACI mods; it checks representative vanilla and datapack loot and villager trades through the original JEI index, including weighted and nested drops, quantities and stale entries. See the [integration coverage matrix](docs/integration-coverage.md) for the exact cases and limitations.
 
 See [protocol](docs/protocol.md), [changelog](CHANGELOG.md), [CI design](docs/ci.md) and [CI workflow](.github/workflows/ci.yml). The 0.1.0 implementation remains available at [v0.1.0](https://github.com/yevgmaksimovvv/LootProxyServer/tree/v0.1.0).
 

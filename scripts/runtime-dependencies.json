@@ -1,0 +1,42 @@
+{
+  "paper": {
+    "minecraft": "26.3",
+    "build": 272,
+    "url": "https://fill-data.papermc.io/v1/objects/39b0e9c5ff7aaf095ae2e55f514036fb3e9ecacc9b980f6aff0fe858702d2d04/paper-26.3-272.jar",
+    "sha256": "39b0e9c5ff7aaf095ae2e55f514036fb3e9ecacc9b980f6aff0fe858702d2d04"
+  },
+  "mods": {
+    "jrei": {
+      "filename": "jreiproxyserver-26.3.1.jar",
+      "url": "https://github.com/VanillaChan6571/JReiServerProxy/releases/download/26.3.1/jreiproxyserver-26.3.1.jar",
+      "algorithm": "sha256",
+      "digest": "09dfae4087d621c43fbd0e650731b7119f38e202dadd9857a1affd29f15b4361",
+      "license_source": "https://github.com/VanillaChan6571/JReiServerProxy/blob/26.3.1/LICENSE"
+    },
+    "jei": {
+      "filename": "jei-26.3-fabric-31.24.0.132.jar",
+      "url": "https://cdn.modrinth.com/data/u6dRKJwZ/versions/s5IfQyC6/jei-26.3-fabric-31.24.0.132.jar",
+      "algorithm": "sha512",
+      "digest": "5b23d4d79c29dff1f70bde3d3c71f1adcd9899c7cc5403446ad4af727f17372f3522eb4ee24c475d988a620bd393b8daba32a4d744bcc5522b13be705207f856",
+      "license_source": "https://github.com/mezz/JustEnoughItems/blob/26.3/LICENSE.txt"
+    },
+    "mezz": {
+      "filename": "mezz_config-26.3-fabric-0.7.1.jar",
+      "url": "https://cdn.modrinth.com/data/7tEfOcA7/versions/26GXFp06/mezz_config-26.3-fabric-0.7.1.jar",
+      "algorithm": "sha512",
+      "digest": "3edb3239ece519c6de657d14faa17838afbe37f85cfe1d9b505f5519257794d929d18e54071e993efff26ac68ed98a6b05037db73f2c0d3da8f018733c3ebb6d",
+      "license_source": "https://github.com/mezz/MezzConfig/blob/37d19968817180d639ab514a765aa5a1176ebe5d/LICENSE"
+    }
+  },
+  "build": {
+    "upstream_revision": "c8818b43eb006f68c342e40096ff1efa3e120fd9",
+    "java": 25,
+    "gradle": "9.7.1",
+    "ali": "2.7.0",
+    "aci": "1.7.0",
+    "fabric_loader": "0.19.5",
+    "fabric_api": "0.168.0+26.3",
+    "loom": "1.17.493",
+    "jei_api": "31.12.0.65"
+  }
+}

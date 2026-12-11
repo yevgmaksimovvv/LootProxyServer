@@ -12,17 +12,13 @@ import statistics
 import subprocess
 import threading
 import time
-import urllib.request
+from paper_runtime import acquire_paper, launch_paper, load_pin
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "performance-results"
 WORK = ROOT / "performance-work"
-OUT.mkdir(exist_ok=True)
-if WORK.exists():
-    shutil.rmtree(WORK)
-WORK.mkdir()
-os.environ["LOOTPROXY_FIXTURE_ROOT"] = str(WORK / "fixture")
-import smoke  # Generates the existing datapack and downloads verified client mods, without launching.
+from integration_fixture import prepare_fixture, reset_owned_directory, signal_file
+from client_runtime import prepare_client
 
 JAVA_FLAGS = ["-Xms1g", "-Xmx3g", "-Dlootproxy.benchmark=true", "-Ddisable.watchdog=true"]
 TRIALS = 3
@@ -48,21 +44,9 @@ def output(cmd):
     return subprocess.check_output(cmd, cwd=ROOT, text=True, stderr=subprocess.STDOUT, timeout=60)
 
 
-def download_paper():
-    url = "https://fill.papermc.io/v3/projects/paper/versions/26.3/builds/272"
-    req = urllib.request.Request(url, headers={"User-Agent": "LootProxyServer-CI (https://github.com/yevgmaksimovvv/LootProxyServer)"})
-    with urllib.request.urlopen(req, timeout=60) as response:
-        metadata = json.load(response)
-    download = metadata["downloads"]["server:default"]
-    path = WORK / "paper.jar"
-    smoke.download_verified(download["url"], path, "sha256", download["checksums"]["sha256"])
-    save("paper-build.json", metadata)
-    return path
-
-
 def extra_fixture():
     rng = random.Random(SEED)
-    directory = smoke.pack / "data/lootproxy_perf/loot_table/chests"
+    directory = fixture.pack / "data/lootproxy_perf/loot_table/chests"
     directory.mkdir(parents=True)
     items = ["diamond", "emerald", "iron_ingot", "gold_ingot", "amethyst_shard",
              "echo_shard", "nether_star", "prismarine_shard", "bone", "bread",
@@ -76,9 +60,9 @@ def extra_fixture():
         table = {"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": entries}]}
         (directory / ("perf_" + suffix + ".json")).write_text(json.dumps(table))
     digest = hashlib.sha256()
-    for path in sorted(smoke.pack.rglob("*")):
+    for path in sorted(fixture.pack.rglob("*")):
         if path.is_file():
-            digest.update(str(path.relative_to(smoke.pack)).encode())
+            digest.update(str(path.relative_to(fixture.pack)).encode())
             digest.update(path.read_bytes())
     return digest.hexdigest()
 
@@ -166,6 +150,8 @@ def read_ticks(path):
 
 def wait_ready(process, log, enabled):
     startup = await_log(process, log, r"PERF STARTUP (\d+) ([^\n]+)", 240)
+    if not re.match(r"26\.3-272\b", startup[2]):
+        raise RuntimeError(f"Unexpected Paper runtime version: {startup[2]}")
     await_log(process, log, r"Done \(", 120)
     snapshot = await_log(process, log, SNAPSHOT, 120) if enabled else None
     # Require at least one post-startup tick recorded by the server.
@@ -175,16 +161,16 @@ def wait_ready(process, log, enabled):
 
 def start_server(directory, label, enabled):
     log = OUT / (label + ".log")
-    flags = JAVA_FLAGS + (["-javaagent:" + str(smoke.agent)] if enabled else [])
     process_start = now()
-    proc = launch(["java", *flags, "-jar", str(paper), "--nogui"], directory, log)
+    proc = launch_paper(paper, directory, log, JAVA_FLAGS, fixture.agent if enabled else None)
+    children.append(proc)
     return proc, log, process_start
 
 
 def prepare_world():
     # Warm Paper's launcher, create the flat world once, then use an identical on-disk clone.
-    directory = smoke.server
-    bridge = directory / "plugins" / f"LootProxyNative-{smoke.version}.jar"
+    directory = fixture.server
+    bridge = directory / "plugins" / f"LootProxyNative-{fixture.version}.jar"
     bridge.unlink()
     shutil.copy2(ROOT / "native/build/smoke-fixture/LootProxySmokeFixture.jar", directory / "plugins")
     with (directory / "server.properties").open("a") as stream:
@@ -201,16 +187,17 @@ def client_project(name):
     # Independent game directories, Gradle project caches, and unique offline usernames.
     source = ROOT / "integration/client"
     target = ROOT / "integration" / ("perf-" + name)
-    if target.exists():
-        shutil.rmtree(target)
-    target.mkdir()
-    for entry in ("src", "build.gradle", "settings.gradle"):
+    if not re.fullmatch(r"[A-Za-z0-9]+", name):
+        raise RuntimeError(f"Invalid performance client name: {name}")
+    reset_owned_directory(target, ROOT)
+    for entry in ("src", "build.gradle", "settings.gradle", "gradle.lockfile", "gradle"):
         path = source / entry
         if path.is_dir():
             shutil.copytree(path, target / entry)
         else:
             shutil.copy2(path, target / entry)
-    shutil.copytree(smoke.client, target / "run")
+    shutil.copytree(fixture.client, target / "run")
+    prepare_client(target, name, no_daemon=True)
     return target
 
 
@@ -224,9 +211,9 @@ def client_start(project, name):
     log = OUT / (name + ".log")
     proc = launch(["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 +extension GLX +render -noreset",
                    "gradle", "-p", str(project), "runClient", "-PbenchmarkUsername=" + name,
-                   "--no-daemon", "--console=plain"], ROOT, log, env)
+                   "--offline", "--dependency-verification", "strict", "--no-daemon", "--console=plain"], ROOT, log, env)
     await_log(proc, log, r"SMOKE: initialized explicit client driver", 240)
-    smoke.signal_file(project / "run/lootproxy-phase.txt", "initial")
+    signal_file(project / "run/lootproxy-phase.txt", "initial")
     await_log(proc, log, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180)
     return proc, log, project
 
@@ -239,7 +226,7 @@ def transfers(clients, label, server_log):
     offsets = [log.stat().st_size for _, log, _ in clients]
     server_offset = server_log.stat().st_size
     for _, _, project in clients:
-        smoke.signal_file(project / "run/performance-request.txt", str(start))
+        signal_file(project / "run/performance-request.txt", str(start))
     measurements = []
     for (proc, log, project), offset in zip(clients, offsets):
         match = await_log(proc, log, COMPLETE, 110, offset)
@@ -262,11 +249,10 @@ def transfers(clients, label, server_log):
 
 def run_trial(template, label, enabled, with_clients=False):
     directory = WORK / "trial"
-    if directory.exists():
-        shutil.rmtree(directory)
-    shutil.copytree(template, directory)
+    reset_owned_directory(directory, ROOT)
+    shutil.copytree(template, directory, dirs_exist_ok=True)
     if enabled:
-        shutil.copy2(ROOT / f"native/build/libs/LootProxyNative-{smoke.version}.jar", directory / "plugins")
+        shutil.copy2(ROOT / f"native/build/libs/LootProxyNative-{fixture.version}.jar", directory / "plugins")
     proc, log, started = start_server(directory, label, enabled)
     event = threading.Event()
     rss_path = OUT / (label + "-rss.tsv")
@@ -281,7 +267,7 @@ def run_trial(template, label, enabled, with_clients=False):
         time.sleep(STEADY_SECONDS)
         offset = log.stat().st_size
         reload_start = now()
-        smoke.signal_file(directory / "lootproxy-command.txt", "reload")
+        signal_file(directory / "lootproxy-command.txt", "reload")
         reload_event = int(await_log(proc, log, r"PERF RELOAD (\d+)", 120, offset)[1])
         reloaded = list(map(int, await_log(proc, log, SNAPSHOT, 120, offset).groups())) if enabled else None
         reload_ready = int(await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 120, offset)[1]) if enabled else None
@@ -295,7 +281,7 @@ def run_trial(template, label, enabled, with_clients=False):
         gc_end = now()
         if with_clients:
             for name in ("PerfAlpha", "PerfBeta"):
-                clients.append(client_start(client_project(name), name))
+                clients.append(client_start(client_projects[name], name))
             phases["two_client_idle"] = (now(), now() + STEADY_SECONDS * 1000)
             time.sleep(STEADY_SECONDS)
             phases["single_transfer"] = transfers(clients[:1], "single", log)
@@ -393,37 +379,52 @@ def report():
             stream.write("\n".join(lines) + "\n")
 
 
-try:
-    paper = download_paper()
-    digest = extra_fixture()
-    manifest_path = ROOT / "ci-artifact/manifest.json"
-    build_manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
-    save("environment.json", {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or build_manifest.get("candidate_sha") or output(["git", "rev-parse", "HEAD"]).strip(),
-        "checkout": output(["git", "rev-parse", "HEAD"]).strip(),
-        "upstream": build_manifest.get("upstream_revision") or output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
-        "java": output(["java", "-version"]), "gradle": output(["gradle", "--version"]),
-        "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
-        "java_flags": JAVA_FLAGS, "client_heap": "512m/2g", "extra_tables": EXTRA_TABLES,
-        "fixture_sha256": digest, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
-        "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
-        "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",
-        "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2})
-    template = prepare_world()
-    for i in range(TRIALS):
-        # Counterbalance order to reduce systematic warm-cache bias.
-        for enabled in ([False, True] if i % 2 == 0 else [True, False]):
-            run_trial(template, f"pair-{i+1}-{'enabled' if enabled else 'baseline'}",
-                      enabled, with_clients=(i == TRIALS - 1 and enabled))
-    report()
-finally:
-    for child in reversed(children):
-        if child.poll() is None:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            child.wait(timeout=10)
-    for name in ("PerfAlpha", "PerfBeta"):
-        directory = ROOT / "integration" / ("perf-" + name)
-        if directory.exists():
-            shutil.rmtree(directory)
+
+def main():
+    global paper, fixture, client_projects
+    try:
+        reset_owned_directory(OUT, ROOT)
+        reset_owned_directory(WORK, ROOT)
+        fixture = prepare_fixture(ROOT, WORK / "fixture/server", WORK / "fixture/client")
+        client_projects = {name: client_project(name) for name in ("PerfAlpha", "PerfBeta")}
+        paper = acquire_paper()
+        pin = load_pin()
+        save("paper-build.json", {"minecraft": pin["minecraft"], "build": pin["build"],
+                                 "downloads": {"server:default": {"url": pin["url"],
+                                                                   "checksums": {"sha256": pin["sha256"]}}}})
+        digest = extra_fixture()
+        manifest_path = ROOT / "ci-artifact/manifest.json"
+        build_manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
+        save("environment.json", {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or build_manifest.get("candidate_sha") or output(["git", "rev-parse", "HEAD"]).strip(),
+            "checkout": output(["git", "rev-parse", "HEAD"]).strip(),
+            "upstream": build_manifest.get("upstream_revision") or output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
+            "java": output(["java", "-version"]), "gradle": output(["gradle", "--version"]),
+            "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
+            "runner_image": os.environ.get("ImageVersion", "local"),
+            "runner_arch": os.environ.get("RUNNER_ARCH", "local"),
+            "java_flags": JAVA_FLAGS, "client_heap": "512m/2g", "extra_tables": EXTRA_TABLES,
+            "fixture_sha256": digest, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
+            "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
+            "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",
+            "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2})
+        template = prepare_world()
+        for i in range(TRIALS):
+            # Counterbalance order to reduce systematic warm-cache bias.
+            for enabled in ([False, True] if i % 2 == 0 else [True, False]):
+                run_trial(template, f"pair-{i+1}-{'enabled' if enabled else 'baseline'}",
+                          enabled, with_clients=(i == TRIALS - 1 and enabled))
+        report()
+    finally:
+        for child in reversed(children):
+            if child.poll() is None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait(timeout=10)
+        # Retain owned client directories for failure diagnostics. The next run
+        # validates their ownership before replacing them.
+
+
+if __name__ == "__main__":
+    main()

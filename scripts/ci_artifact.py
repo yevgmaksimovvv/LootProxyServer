@@ -9,7 +9,9 @@ import re
 import sys
 from typing import Any
 
-PINNED_UPSTREAM_REVISION = "c8818b43eb006f68c342e40096ff1efa3e120fd9"
+PINNED_UPSTREAM_REVISION = json.loads(
+    pathlib.Path(__file__).with_name("runtime-dependencies.json").read_text(encoding="utf-8")
+)["build"]["upstream_revision"]
 
 
 def release_version(root: pathlib.Path) -> str:

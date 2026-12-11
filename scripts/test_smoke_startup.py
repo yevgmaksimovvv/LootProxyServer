@@ -1,0 +1,52 @@
+"""Verify independent startup orchestration, not the real game assertions."""
+import subprocess
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import smoke
+
+
+class SmokeStartupTests(unittest.TestCase):
+    def test_both_startups_are_required_and_overlap(self):
+        started = threading.Event()
+        client_ready = threading.Event()
+        process = Mock()
+        process.poll.return_value = None
+
+        def wait_for_paper(*args):
+            started.set()
+            self.assertTrue(client_ready.wait(3))
+
+        def prepare(project):
+            self.assertTrue(started.wait(3))
+            client_ready.set()
+
+        with patch.object(smoke, "wait", side_effect=wait_for_paper), patch.object(smoke, "prepare_client", side_effect=prepare):
+            smoke.prepare_with_paper_startup(process, Path("paper.log"), Path("client"))
+
+    def test_client_failure_terminates_paper_and_propagates(self):
+        process = Mock(pid=123)
+        process.poll.return_value = None
+        stopped = threading.Event()
+        def wait_for_paper(*args):
+            self.assertTrue(stopped.wait(3))
+        with patch.object(smoke, "wait", side_effect=wait_for_paper), \
+             patch.object(smoke, "prepare_client", side_effect=subprocess.CalledProcessError(1, ["gradle"])), \
+             patch.object(smoke.os, "killpg", side_effect=lambda *args: stopped.set()) as kill:
+            with self.assertRaises(subprocess.CalledProcessError):
+                smoke.prepare_with_paper_startup(process, Path("paper.log"), Path("client"))
+            kill.assert_called_once_with(123, smoke.signal.SIGTERM)
+
+    def test_server_readiness_failure_is_not_swallowed(self):
+        process = Mock(pid=123)
+        process.poll.return_value = None
+        with patch.object(smoke, "wait", side_effect=RuntimeError("not ready")), \
+             patch.object(smoke, "prepare_client"), patch.object(smoke.os, "killpg"):
+            with self.assertRaisesRegex(RuntimeError, "not ready"):
+                smoke.prepare_with_paper_startup(process, Path("paper.log"), Path("client"))
+
+
+if __name__ == "__main__":
+    unittest.main()

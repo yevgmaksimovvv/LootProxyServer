@@ -69,3 +69,11 @@ tasks.register('smokeFixtureJar', Jar) {
     archiveFileName = 'LootProxySmokeFixture.jar'
     destinationDirectory = layout.buildDirectory.dir('smoke-fixture')
 }
+
+configurations.matching { it.canBeResolved && it.name in ['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath', 'cpd'] }.all {
+    resolutionStrategy.activateDependencyLocking()
+}
+
+dependencyLocking {
+    lockMode = LockMode.STRICT
+}

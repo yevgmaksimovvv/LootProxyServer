@@ -13,6 +13,13 @@ dependencies {
     implementation 'net.fabricmc:access-widener:2.1.0'
     implementation 'org.ow2.asm:asm:9.10.1'
 }
+// Lock the agent's controlled production runtime graph. Do not silently update it.
+configurations.matching { it.canBeResolved && it.name in ['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath', 'cpd'] }.all {
+    resolutionStrategy.activateDependencyLocking()
+}
+dependencyLocking {
+    lockMode = LockMode.STRICT
+}
 def upstream = rootProject.file(rootProject.findProperty('upstreamDir') ?: '../upstream')
 tasks.named('processResources') {
     from(new File(upstream, 'ali/common/src/main/resources/ali.accesswidener'))

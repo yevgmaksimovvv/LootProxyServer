@@ -14,3 +14,6 @@ __pycache__/
 /integration/perf-*/
 
 /.ci-runtime/
+
+/ci-runtime/
+/ci-diagnostics/

@@ -1,21 +1,16 @@
 """Acquire and launch the exact Paper build used by integration and performance."""
-import hashlib
-import json
 import pathlib
 import re
-import shutil
 import subprocess
-import tempfile
-import urllib.request
+
+from runtime_inputs import load_dependencies, verify_file, download_verified as acquire_download
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PIN_FILE = pathlib.Path(__file__).with_name("runtime-dependencies.json")
 DEFAULT_PAPER = ROOT / ".ci-runtime" / "paper-26.3-272.jar"
-USER_AGENT = "LootProxyServer-CI (https://github.com/yevgmaksimovvv/LootProxyServer)"
 
 
 def load_pin():
-    pin = json.loads(PIN_FILE.read_text(encoding="utf-8"))["paper"]
+    pin = load_dependencies()["paper"]
     if (pin["minecraft"], pin["build"]) != ("26.3", 272):
         raise RuntimeError("Unexpected Paper build identity")
     if not re.fullmatch(r"[0-9a-f]{64}", pin["sha256"]):
@@ -30,27 +25,11 @@ def load_pin():
 
 
 def verify_jar(path, expected):
-    if path.is_symlink() or not path.is_file():
-        raise RuntimeError(f"Missing or invalid Paper JAR: {path}")
-    with path.open("rb") as stream:
-        actual = hashlib.file_digest(stream, "sha256").hexdigest()
-    if actual != expected:
-        raise RuntimeError(f"Paper SHA-256 mismatch: expected {expected}, got {actual}")
+    verify_file(path, "sha256", expected)
 
 
 def download_verified(url, destination, expected):
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as stream:
-        temporary = pathlib.Path(stream.name)
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                shutil.copyfileobj(response, stream)
-            stream.close()
-            verify_jar(temporary, expected)
-            temporary.replace(destination)
-        finally:
-            temporary.unlink(missing_ok=True)
+    acquire_download({"url": url, "algorithm": "sha256", "digest": expected}, destination)
 
 
 def acquire_paper(destination=DEFAULT_PAPER):

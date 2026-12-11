@@ -25,3 +25,15 @@ if (providers.gradleProperty('benchmarkUsername').isPresent()) {
     }
     tasks.named('runClient') { minHeapSize = '512m'; maxHeapSize = '2g' }
 }
+
+ // Resolve the supported Loom launch graph without starting the game.
+tasks.register('prepareClientRuntime') {
+    dependsOn 'classes', 'configureClientLaunch'
+    doLast {
+        def runtime = tasks.named('runClient').get().classpath.files
+        if (runtime.isEmpty() || runtime.any { !it.exists() }) {
+            throw new GradleException('Missing prepared client runtime classpath entry')
+        }
+        println "Prepared Fabric client runtime: ${runtime.size()} classpath entries"
+    }
+}

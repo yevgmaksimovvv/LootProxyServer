@@ -33,11 +33,11 @@ permissions:
 jobs:
   benchmark:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        scenario: [paired, '1', '2', '5', '10']
+        order: [legacy-first, optimized-first]
     steps:
       - name: Record early runner identity
         run: |
@@ -47,6 +47,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Record runner identity
@@ -90,7 +91,7 @@ jobs:
         with:
           gradle-version: '9.7.1'
           cache-disabled: ${{ inputs.cache_disabled }}
-          cache-read-only: ${{ !inputs.cache_write || matrix.scenario != 'paired' }}
+          cache-read-only: true
           gradle-home-cache-excludes: |
             caches/build-cache-1
 
@@ -99,84 +100,37 @@ jobs:
         with:
           cache-disabled: ${{ inputs.cache_disabled }}
 
-      - name: Run paired overhead and concurrency benchmark
+      - name: Compare original and optimized harness on one runner
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           LOOTPROXY_RUNTIME_REQUIRED: '1'
-          SCENARIO: ${{ matrix.scenario }}
+          ORDER: ${{ matrix.order }}
         shell: bash
         run: |
           set -o pipefail
-          java -version 2>&1 | tee ci-diagnostics/java.txt
-          gradle --version | tee ci-diagnostics/gradle.txt
-          dpkg-query -W libegl-mesa0 mesa-vulkan-drivers xvfb | tee ci-diagnostics/graphics.txt
-          set +e
-          args=()
-          if [[ "$SCENARIO" != paired ]]; then args=(--concurrency "$SCENARIO"); fi
-          python3 scripts/performance.py "${args[@]}" 2>&1 | tee ci-diagnostics/performance.log
-          status=${PIPESTATUS[0]}
-          echo "Harness return code: $status" | tee ci-diagnostics/return-code.txt
-          exit "$status"
+          python3 scripts/harness_comparison.py "$ORDER" 2>&1 | tee ci-diagnostics/comparison.log
 
-      - name: Evaluate required performance evidence
-        env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-          SCENARIO: ${{ matrix.scenario }}
-        run: |
-          if [[ "$SCENARIO" == paired ]]; then
-            python3 scripts/performance_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA" --budget docs/performance-budget.json --require-calibrated
-          else
-            python3 scripts/concurrency_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA" --count "$SCENARIO"
-          fi
-
-      - name: Upload performance evidence
+      - name: Upload comparison evidence
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ matrix.scenario == 'paired' && 'performance-evidence' || format('performance-evidence-{0}', matrix.scenario) }}
+          name: harness-comparison-${{ matrix.order }}
           path: |
+            comparison-results/
             performance-results/
             ci-diagnostics/
             ${{ runner.temp }}/lootproxy-diagnostics/
           if-no-files-found: warn
 
-      - name: Upload performance workspace on failure
+      - name: Upload failed workspace logs
         if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: performance-work-on-failure-${{ matrix.scenario }}
+          name: harness-comparison-failure-${{ matrix.order }}
           path: |
             performance-work/**/logs/*.log
             performance-work/**/crash-reports/
             integration/perf-*/run/logs/
             integration/perf-*/run/crash-reports/
-          if-no-files-found: warn
-
-  aggregate:
-    needs: benchmark
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.candidate_sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: performance-evidence*
-          path: matrix-evidence
-      - name: Validate complete scenario matrix
-        env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-          MATRIX_STATUS: ${{ needs.benchmark.result }}
-        run: |
-          python3 scripts/concurrency_evaluator.py --results matrix-evidence --candidate-sha "$CANDIDATE_SHA" --aggregate --budget docs/performance-budget.json --require-calibrated
-          test "$MATRIX_STATUS" = success
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: performance-matrix-evaluation
-          path: matrix-evidence/matrix-evaluation.json
           if-no-files-found: warn

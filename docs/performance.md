@@ -3,7 +3,7 @@
 Run on an isolated Linux runner after building the pinned upstream, bridge and smoke fixture. The performance harness prepares its own isolated world and does not depend on the ordinary smoke job:
 
 ```sh
-gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar
+gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar -Pneoforge_enabled=false -Pforge_enabled=false
 gradle -p native build smokeFixtureJar
 python3 scripts/performance.py
 ```

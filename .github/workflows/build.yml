@@ -78,7 +78,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --build-cache --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/lootproxy-diagnostics/upstream-build.log"
+          gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar -Pneoforge_enabled=false -Pforge_enabled=false --build-cache --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/lootproxy-diagnostics/upstream-build.log"
 
       - name: Build bridge, tests, static checks and smoke fixture
         shell: bash

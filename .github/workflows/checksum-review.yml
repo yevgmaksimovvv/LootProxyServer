@@ -37,6 +37,21 @@ jobs:
               first,second=[ET.parse(pathlib.Path(base)/rel) for base in ("prior","second")]
               a,b=inventory(first),inventory(second)
               common=a.keys()&b.keys()
+              generated=("net.minecraft","minecraft-merged-130c51ffa2","26.3","minecraft-merged-130c51ffa2-26.3.jar")
+              if project=="integration/client":
+                  assert generated in common
+                  print("LOCAL_GENERATED",generated,hashes(a[generated]),hashes(b[generated]),flush=True)
+                  del a[generated], b[generated]
+                  common.remove(generated)
+                  for c in second.findall(".//{*}component"):
+                      if (c.get("group"),c.get("name"),c.get("version"))==generated[:3]:
+                          for artifact in list(c):
+                              if artifact.get("name")==generated[3]: c.remove(artifact)
+                  configuration=second.getroot().find(tag("configuration"))
+                  trusted=configuration.find(tag("trusted-artifacts"))
+                  if trusted is None: trusted=ET.SubElement(configuration,tag("trusted-artifacts"))
+                  assert not list(trusted), "Unexpected existing exemptions"
+                  ET.SubElement(trusted,tag("trust"),dict(zip(("group","name","version","file"),generated)),reason="Loom locally merges Mojang server/client JARs verified against version metadata; ZIP hash is not stable")
               conflicts=[k for k in common if hashes(a[k])!=hashes(b[k])]
               assert not conflicts, conflicts
               assert all(len(hashes(v))==1 and re.fullmatch(r"[a-f0-9]{64}",hashes(v)[0]) for v in [*a.values(),*b.values()]),"Invalid or ambiguous SHA256"
@@ -77,6 +92,8 @@ jobs:
               for c in components:
                   c[:]=sorted(c,key=lambda x:x.get("name",""))
               components[:]=sorted(components,key=lambda c:(c.get("group"),c.get("name"),c.get("version")))
+              for element in second.findall(".//{*}sha256"):
+                  element.set("origin","Independently reviewed #48821341591 and #48827317088")
               ET.indent(second,space="   ")
               dest=out/(name+".xml")
               second.write(dest,encoding="utf-8",xml_declaration=True)

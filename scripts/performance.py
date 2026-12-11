@@ -190,7 +190,7 @@ def client_project(name):
     if not re.fullmatch(r"[A-Za-z0-9]+", name):
         raise RuntimeError(f"Invalid performance client name: {name}")
     reset_owned_directory(target, ROOT)
-    for entry in ("src", "build.gradle", "settings.gradle", "gradle.lockfile"):
+    for entry in ("src", "build.gradle", "settings.gradle", "gradle.lockfile", "gradle"):
         path = source / entry
         if path.is_dir():
             shutil.copytree(path, target / entry)
@@ -211,7 +211,7 @@ def client_start(project, name):
     log = OUT / (name + ".log")
     proc = launch(["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 +extension GLX +render -noreset",
                    "gradle", "-p", str(project), "runClient", "-PbenchmarkUsername=" + name,
-                   "--offline", "--no-daemon", "--console=plain"], ROOT, log, env)
+                   "--offline", "--dependency-verification", "strict", "--no-daemon", "--console=plain"], ROOT, log, env)
     await_log(proc, log, r"SMOKE: initialized explicit client driver", 240)
     signal_file(project / "run/lootproxy-phase.txt", "initial")
     await_log(proc, log, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180)

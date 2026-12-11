@@ -23,7 +23,7 @@ def retry_delay(output, attempt):
 
 
 def prepare_client(project, username=None, no_daemon=False):
-    command = ["gradle", "-p", str(project), "prepareClientRuntime", "--build-cache",
+    command = ["gradle", "-p", str(project), "prepareClientRuntime", "--dependency-verification", "strict", "--build-cache",
                "--stacktrace", "--info", "--console=plain"]
     if username:
         command.append("-PbenchmarkUsername=" + username)

@@ -153,7 +153,7 @@ def main():
         env["VK_DRIVER_FILES"]=str(drivers[0])
         c,cl=launch("fabric-smoke",["xvfb-run","-a","-s",
             "-screen 0 1280x720x24 +extension GLX +render -noreset",
-            "gradle","-p","integration/client","runClient","--offline","--build-cache","--stacktrace","--console=plain"],env=env)
+            "gradle","-p","integration/client","runClient","--offline","--dependency-verification","strict","--build-cache","--stacktrace","--console=plain"],env=env)
         wait(c,cl,[r"SMOKE: initialized explicit client driver"],240)
 
         if scenario in {"all", "happy-path"}:

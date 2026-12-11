@@ -84,12 +84,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          gradle -p native build smokeFixtureJar --build-cache --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/lootproxy-diagnostics/native-build.log"
+          gradle -p native build smokeFixtureJar --dependency-verification strict --build-cache --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/lootproxy-diagnostics/native-build.log"
 
       - name: Record agent dependency resolution
         run: |
           mkdir -p ci-artifact
-          gradle -p native :agent:dependencies --configuration runtimeClasspath --build-cache --console=plain | tee ci-artifact/agent-dependencies.txt
+          gradle -p native :agent:dependencies --configuration runtimeClasspath --dependency-verification strict --build-cache --console=plain | tee ci-artifact/agent-dependencies.txt
 
       - name: Package tested distribution
         run: |

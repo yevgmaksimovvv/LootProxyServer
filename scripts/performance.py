@@ -400,6 +400,8 @@ def main():
             "upstream": build_manifest.get("upstream_revision") or output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
             "java": output(["java", "-version"]), "gradle": output(["gradle", "--version"]),
             "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
+            "runner_image": os.environ.get("ImageVersion", "local"),
+            "runner_arch": os.environ.get("RUNNER_ARCH", "local"),
             "java_flags": JAVA_FLAGS, "client_heap": "512m/2g", "extra_tables": EXTRA_TABLES,
             "fixture_sha256": digest, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
             "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",

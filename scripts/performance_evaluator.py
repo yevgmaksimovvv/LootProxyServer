@@ -31,6 +31,13 @@ def positive(value, name):
     return value
 
 
+def environment_identity(environment):
+    return {**{key: environment.get(key) for key in ("runner_image", "runner_arch", "upstream",
+             "java", "java_flags", "steady_seconds", "extra_tables")},
+            "cpu": [line.strip() for line in environment.get("cpu", "").splitlines()
+                    if line.startswith(("Architecture:", "CPU(s):", "Model name:"))]}
+
+
 def evaluate(trials, network, environment, paper, candidate, budget=None):
     """Missing/invalid data never passes; uncalibrated/noisy data is inconclusive."""
     try:
@@ -114,9 +121,17 @@ def evaluate(trials, network, environment, paper, candidate, budget=None):
                     "paired": paired, "transfers": transfers}
         report = {"paired": paired, "transfers": transfers, "timeout_margin_seconds":
                   30 - max(t["seconds"] for t in transfers)}
+        # 20 TPS implies 50ms per tick. A slow baseline is not evidence of bridge regression.
+        tick_budget = 50
+        steady = paired["steady_p95_mspt"]
+        if statistics.median(steady["baseline"]) >= tick_budget:
+            return {**report, "status": "inconclusive", "reason": "Baseline exhausted the 50ms tick budget"}
+        if statistics.median(steady["enabled"]) >= tick_budget:
+            return {**report, "status": "regression", "reason": "Enabled median p95 MSPT exhausted the 50ms tick budget"}
         if budget is None:
             return {**report, "status": "inconclusive", "reason": "Historical budgets not yet reviewed/calibrated"}
-        if budget["fixture_sha256"] != environment["fixture_sha256"] or budget["paper_build"] != 272:
+        if (budget["fixture_sha256"] != environment["fixture_sha256"] or budget["paper_build"] != 272
+                or budget["environment"] != environment_identity(environment)):
             return {**report, "status": "inconclusive", "reason": "Budget and benchmark identities differ"}
         if set(budget["metrics"]) != set(METRICS):
             raise ValueError("Incomplete regression budget")

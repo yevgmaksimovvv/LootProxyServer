@@ -1,6 +1,6 @@
 import unittest
 
-from performance_evaluator import METRICS, evaluate
+from performance_evaluator import METRICS, evaluate, environment_identity
 
 
 class EvaluatorTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class EvaluatorTests(unittest.TestCase):
         env = {"candidate": "b"*40, "checkout": "b"*40, "trials": 3, "paper_build": 272,
                "fixture_sha256": "c"*64}
         paper = {"build": 272}
-        budget = {"paper_build": 272, "fixture_sha256": env["fixture_sha256"],
+        budget = {"paper_build": 272, "fixture_sha256": env["fixture_sha256"], "environment": environment_identity(env),
                   "metrics": {name: {"max_baseline_range": 100, "max_median_delta": 100} for name in METRICS}}
         return trials, network, env, paper, "b"*40, budget
 
@@ -49,6 +49,16 @@ class EvaluatorTests(unittest.TestCase):
         self.assertEqual(evaluate(*args[:-1])["status"], "inconclusive")
         args[0][0]["startup_ready_ms"] = 1500
         self.assertEqual(evaluate(*args)["status"], "inconclusive")
+
+    def test_severe_tick_regression_and_incompatible_host(self):
+        args = self.evidence()
+        args[-1]["environment"]["runner_image"] = "different"
+        self.assertEqual(evaluate(*args)["status"], "inconclusive")
+        args = self.evidence()
+        for row in args[0]:
+            if row["enabled"]:
+                row["windows"]["steady"]["mspt"].update(p95=50, p99=51, max=52)
+        self.assertEqual(evaluate(*args)["status"], "regression")
 
     def test_transfer_timeout_boundary_and_hash(self):
         args = self.evidence()

@@ -64,7 +64,9 @@ def git(*args: str) -> bytes:
 
 def executable_markdown(content: str) -> list[str]:
     """Conservatively treat changed code spans/fenced blocks and raw tags as full scope."""
-    return re.findall(r"(?ms)^[ ]{0,3}(?:```|~~~).*?^[ ]{0,3}(?:```|~~~)[^\n]*|`[^`\n]+`|<[^>]+>", content)
+    fragments = re.findall(r"(?ms)^[ ]{0,3}(?:```|~~~).*?^[ ]{0,3}(?:```|~~~)[^\n]*|`[^`\n]+`|<[^>]+>", content)
+    markers = re.findall(r"(?m)^[ ]{0,3}(?:```|~~~)[^\n]*", content)
+    return fragments + markers
 
 
 def determine(event: str, candidate: str, head: str, base: str) -> dict:

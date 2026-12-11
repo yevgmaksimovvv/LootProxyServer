@@ -12,3 +12,5 @@ __pycache__/
 /performance-work/
 /performance-results/
 /integration/perf-*/
+
+/.ci-runtime/

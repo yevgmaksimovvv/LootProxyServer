@@ -12,7 +12,7 @@ import statistics
 import subprocess
 import threading
 import time
-import urllib.request
+from paper_runtime import acquire_paper, launch_paper, load_pin
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "performance-results"
@@ -46,18 +46,6 @@ def save(name, value):
 
 def output(cmd):
     return subprocess.check_output(cmd, cwd=ROOT, text=True, stderr=subprocess.STDOUT, timeout=60)
-
-
-def download_paper():
-    url = "https://fill.papermc.io/v3/projects/paper/versions/26.3/builds/272"
-    req = urllib.request.Request(url, headers={"User-Agent": "LootProxyServer-CI (https://github.com/yevgmaksimovvv/LootProxyServer)"})
-    with urllib.request.urlopen(req, timeout=60) as response:
-        metadata = json.load(response)
-    download = metadata["downloads"]["server:default"]
-    path = WORK / "paper.jar"
-    smoke.download_verified(download["url"], path, "sha256", download["checksums"]["sha256"])
-    save("paper-build.json", metadata)
-    return path
 
 
 def extra_fixture():
@@ -166,6 +154,8 @@ def read_ticks(path):
 
 def wait_ready(process, log, enabled):
     startup = await_log(process, log, r"PERF STARTUP (\d+) ([^\n]+)", 240)
+    if not re.match(r"26\.3-272\b", startup[2]):
+        raise RuntimeError(f"Unexpected Paper runtime version: {startup[2]}")
     await_log(process, log, r"Done \(", 120)
     snapshot = await_log(process, log, SNAPSHOT, 120) if enabled else None
     # Require at least one post-startup tick recorded by the server.
@@ -175,9 +165,9 @@ def wait_ready(process, log, enabled):
 
 def start_server(directory, label, enabled):
     log = OUT / (label + ".log")
-    flags = JAVA_FLAGS + (["-javaagent:" + str(smoke.agent)] if enabled else [])
     process_start = now()
-    proc = launch(["java", *flags, "-jar", str(paper), "--nogui"], directory, log)
+    proc = launch_paper(paper, directory, log, JAVA_FLAGS, smoke.agent if enabled else None)
+    children.append(proc)
     return proc, log, process_start
 
 
@@ -394,7 +384,11 @@ def report():
 
 
 try:
-    paper = download_paper()
+    paper = acquire_paper()
+    pin = load_pin()
+    save("paper-build.json", {"minecraft": pin["minecraft"], "build": pin["build"],
+                             "downloads": {"server:default": {"url": pin["url"],
+                                                               "checksums": {"sha256": pin["sha256"]}}}})
     digest = extra_fixture()
     manifest_path = ROOT / "ci-artifact/manifest.json"
     build_manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}

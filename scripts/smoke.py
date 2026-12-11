@@ -11,7 +11,7 @@ import json
 import ctypes
 import shutil
 
-from gradle_preflight import run_gradle_preflight
+from paper_runtime import acquire_paper, launch_paper
 
 root = pathlib.Path(__file__).resolve().parent.parent
 fixture_root = os.environ.get("LOOTPROXY_FIXTURE_ROOT")
@@ -192,13 +192,11 @@ if scenario not in {"all", "happy-path", "failure-recovery"}:
 if __name__ == "__main__":
     try:
         shutil.copy2(fixture_jar, plugins)
-        server_command_line = ["gradle", "-p", "integration/server", "runServer",
-                               f"-PagentJar={agent}", "--build-cache", "--stacktrace", "--console=plain"]
-        # Resolve the plugin classpath before Paper starts. Never retry a running
-        # game or a failed JEI/lifecycle assertion.
-        run_gradle_preflight([*server_command_line, "--dry-run"])
-        s,sl=launch("paper-smoke",server_command_line)
-        wait(s,sl,[r"Native ALI snapshot ready",r"Enabling JReiProxyServer",r"Done \("],300)
+        paper = acquire_paper()
+        sl = root / "paper-smoke.log"
+        s = launch_paper(paper, server, sl, ["-Xms1g", "-Xmx3g"], agent)
+        procs.append(s)
+        wait(s,sl,[r"26\.3-272\b",r"Native ALI snapshot ready",r"Enabling JReiProxyServer",r"Done \("],300)
         env=os.environ.copy()
         # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
         # Mesa lavapipe also provides a software Vulkan fallback.

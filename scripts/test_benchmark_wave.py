@@ -83,6 +83,14 @@ class WaveTests(unittest.TestCase):
                                            2.0, clock=lambda: clock[0])
             self.assertEqual(result["alpha"][1], "123")
 
+    def test_expired_absolute_deadline_cannot_get_new_allowance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "alpha"
+            log.write_text("PERF COMPLETE 123\n")
+            with self.assertRaisesRegex(RuntimeError, "alpha"):
+                performance.wait_wave([("alpha", Alive(), log, 0)], r"PERF COMPLETE (\d+)", 240,
+                                      deadline=10.0, clock=lambda: 10.0)
+
     def test_cleanup_signals_every_client_before_waiting(self):
         self.assertTrue(hasattr(performance, "stop_groups"))
         import signal

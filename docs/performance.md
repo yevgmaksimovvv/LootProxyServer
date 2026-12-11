@@ -128,3 +128,57 @@ reference evidence before claiming historical comparability.
 The expanded capacity results, two complete comparable matrix runs and
 the final scheduler decision remain outstanding. No production scheduler
 change is included.
+
+
+#### First complete capacity matrix
+
+[Run 48859023185](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48859023185)
+passed all five benchmark jobs and aggregate operational checks (candidate
+`80ec15e4134ffae1bda1e845cd959a857792cb30`). This predates the strict
+deadline fix and calibrated gate. Measured vanilla snapshot: 55,721 bytes
+(3 chunks). Ordinary snapshots: 54,525–54,528 bytes (3 chunks); expanded:
+607,329–607,378 bytes (25 chunks). Hashes agree across clients within each
+published fixture, not necessarily across independent server starts.
+
+| Real clients | Ordinary max explicit s | Expanded max explicit s | Max initial observation s (either fixture) | Expanded max queue |
+|---:|---:|---:|---:|---:|
+| 1 | 0.100 | 0.400 | 0.800 | 1 |
+| 2 | 0.102 | 0.699 | 2.473 | 2 |
+| 5 | 0.327 | 1.606 | 8.857 | 5 |
+| 10 | 6.246 | 3.417 | 17.074 | 10 |
+
+All observed requests completed on the first attempt. Ten-client maximum
+observed initial delay leaves 12.926 s before the upstream 30 s boundary.
+The 10-client ordinary explicit window also recorded a p95 MSPT of
+13,616.124 ms, versus 17.321 ms in its expanded explicit window. This
+is a severe observed stall, not proof of sustained 20 TPS or a queue
+bottleneck. Client rendering and server execution share four logical CPUs;
+short-window TPS can exceed 20 due to tick catch-up and sampling. CPU models
+differ across scenarios (9V74, 6975P-C, 8573C); this is not a same-machine
+throughput curve. The measured 25-chunk expanded payload and first-attempt
+completion support retaining the current four-frame-per-tick shared queue
+provisionally, but do not establish a general public-server capacity SLA.
+The 16 MiB adversarial boundary remains a deterministic queue/protocol test.
+
+The earlier 393.9 s and 417.3 s paired benchmarks used different runner
+CPU models (Intel Xeon 6973P-C and AMD EPYC 7763 respectively). The
+preparation and launch measurements are observations, not controlled
+end-to-end speedup. The updated harness launches both real clients only
+after the timed paired server windows and polls driver readiness/JEI
+parity concurrently, with one absolute deadline per wave. It credits the
+already-observed 15 s two-client idle interval toward the conservative
+12 s cooldown allowance. No timed steady windows or network assertions
+are shortened. At or after expiry, even a matching log or late persistence
+callback cannot return success; synchronous log I/O itself is not
+preemptible. A second full matrix and matched timing evidence remain
+required.
+
+Historical calibration now also incorporates pre-#16 successful archived
+paired series 48832085051, 48840027743 and 48846643745 (AMD EPYC 7763),
+plus 48823285228 and 48842637320 (Intel Xeon 6975P-C). These archives
+contain the same fixture, Paper, pinned upstream, Java and Gradle versions;
+the separate exact CPU profiles use visible RAM rounded to the nearest
+GiB to tolerate minor boot-time accounting differences. These are five
+AMD and two Intel reference runs in total, not pooled across CPU models.
+A CPU model with only one valid reference is deliberately uncalibrated.
+No threshold is fitted to the current #16 matrix.

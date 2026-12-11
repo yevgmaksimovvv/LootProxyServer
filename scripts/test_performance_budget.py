@@ -14,7 +14,7 @@ class BudgetTests(unittest.TestCase):
         env = dict(profile["identity"])
         env.update(cpu="Architecture: x86_64\nCPU(s): 4\nModel name: AMD EPYC 7763 64-Core Processor",
                    java="OpenJDK Runtime Environment Temurin-25.0.5.1+2",
-                   gradle="Gradle 9.7.1")
+                   gradle="Gradle 9.7.1", memory="MemTotal: 16366632 kB\n")
         paired = {}
         for name, row in profile["references"][0]["metrics"].items():
             baseline, enabled = row["baseline"], row["enabled"]
@@ -41,10 +41,15 @@ class BudgetTests(unittest.TestCase):
         report["paired"]["startup_ready_ms"]["median_delta"] = 100000
         self.assertEqual(apply_budget(report, env, BUDGET)["status"], "regression")
 
+    def test_ram_identity_must_match(self):
+        report, env = self.evidence()
+        env["memory"] = "MemTotal: 8388608 kB\n"
+        self.assertEqual(apply_budget(report, env, BUDGET)["status"], "uncalibrated")
+
     def test_invalid_budget_cannot_pass(self):
         report, env = self.evidence()
         budget = copy.deepcopy(BUDGET)
-        budget["profiles"][0]["references"].pop()
+        budget["profiles"][0]["references"] = budget["profiles"][0]["references"][:1]
         self.assertEqual(apply_budget(report, env, budget)["status"], "invalid")
         self.assertEqual(apply_budget({"status": "invalid"}, env, BUDGET)["status"], "invalid")
 

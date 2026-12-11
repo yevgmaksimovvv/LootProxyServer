@@ -12,6 +12,7 @@ def identity(env):
         return re.search(r"^" + re.escape(name) + r":\s*(.+)$", env["cpu"], re.M)[1].strip()
     return {"cpu_model": cpu_field("Model name"), "cpu_count": int(cpu_field("CPU(s)")),
             "architecture": cpu_field("Architecture"), "runner_image": env["runner_image"],
+            "ram_gib_rounded": round(int(re.search(r"^MemTotal:\s*(\d+) kB$", env["memory"], re.M)[1]) / 1048576),
             "java_version": re.search(r"Temurin-[0-9.]+\+[0-9]+", env["java"])[0],
             "gradle_version": re.search(r"^Gradle ([0-9.]+)$", env["gradle"], re.M)[1],
             **{key: env[key] for key in ("upstream", "fixture_sha256", "paper_build", "java_flags",

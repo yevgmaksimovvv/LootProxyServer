@@ -1,0 +1,14 @@
+name: Runtime contract evidence
+on:
+  push:
+    branches: [test/15-runtime-evidence]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts -p 'test_runtime_inputs.py' -v

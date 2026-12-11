@@ -1,0 +1,92 @@
+name: Dependency checksum review
+on:
+  push:
+    branches: [test/15-checksum-review]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: yanny7/AdvancedLootInfo
+          ref: c8818b43eb006f68c342e40096ff1efa3e120fd9
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          gradle-version: '9.7.1'
+          cache-disabled: true
+      - name: Fetch prior independent cold resolution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 48821341591 --repo "$GITHUB_REPOSITORY" --name dependency-review-only --dir prior
+      - name: Resolve independently on clean Gradle homes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          GRADLE_USER_HOME="$RUNNER_TEMP/upstream-home" gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar -Pneoforge_enabled=false -Pforge_enabled=false --console=plain
+          for project in native integration/client; do
+            tasks=(build smokeFixtureJar)
+            [[ "$project" != integration/client ]] || tasks=(prepareClientRuntime)
+            export GRADLE_USER_HOME="$RUNNER_TEMP/${project//\//-}-home"
+            gradle -p "$project" "${tasks[@]}" --write-verification-metadata sha256 --stacktrace --info --console=plain > "evidence/${project//\//-}.log" 2>&1 || { tail -100 "evidence/${project//\//-}.log"; exit 1; }
+          done
+      - name: Compare exact metadata and independently published checksums of controlled direct inputs
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, re, urllib.request, urllib.error, xml.etree.ElementTree as ET
+          def inventory(path):
+              tree=ET.parse(path)
+              return { (c.get("group"),c.get("name"),c.get("version"),a.get("name")): tuple(sorted(s.get("value") for s in a.findall("{*}sha256"))) for c in tree.findall(".//{*}component") for a in c.findall("{*}artifact")}
+          for project in ("native","integration/client"):
+              name=project.replace("/","-")
+              path=pathlib.Path(project)/"gradle/verification-metadata.xml"
+              old=pathlib.Path("prior")/path
+              a,b=inventory(old),inventory(path)
+              changed=[(k,a.get(k),b.get(k)) for k in sorted(a.keys()|b.keys()) if a.get(k)!=b.get(k)]
+              print("INVENTORY",project,len(a),len(b),"DIFFERENCES",len(changed),flush=True)
+              for row in changed[:30]: print("DIFFERENCE",row,flush=True)
+              assert not changed, "Independent clean resolution differs; do not approve metadata"
+              log=pathlib.Path(f"evidence/{name}.log").read_text()
+              urls=re.findall(r"Downloading (https://[^\s]+) to ",log)
+              # Independently check direct plugin markers, plugin implementations and direct non-generated libraries against their official Maven publication.
+              groups={"dev.architectury.loom","dev.architectury","io.papermc.paperweight","com.gradleup.shadow","com.github.spotbugs","net.fabricmc","mezz.jei","org.junit.jupiter","org.ow2.asm","io.papermc.paper","net.sourceforge.pmd"}
+              for key,hashes in b.items():
+                  g,n,v,f=key
+                  if g not in groups: continue
+                  suffix=f"/{g.replace('.','/')}/{n}/{v}/{f}"
+                  matches=sorted(set(u for u in urls if u.endswith(suffix)))
+                  if not matches:
+                      print("SOURCE_NOT_LOGGED",key,flush=True)
+                      continue
+                  url=matches[0]
+                  req=urllib.request.Request(url,headers={"User-Agent":"LootProxyServer-CI (https://github.com/yevgmaksimovvv/LootProxyServer)"})
+                  with urllib.request.urlopen(req,timeout=60) as response:
+                      data=response.read()
+                  actual=hashlib.sha256(data).hexdigest()
+                  assert actual in hashes,(key,url,actual,hashes)
+                  print("OFFICIAL_SOURCE_MATCH",key,url,actual,flush=True)
+              print("METADATA_BEGIN",project)
+              print(path.read_text())
+              print("METADATA_END",project)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: dependency-checksum-review
+          path: |
+            evidence/
+            native/gradle/verification-metadata.xml
+            integration/client/gradle/verification-metadata.xml

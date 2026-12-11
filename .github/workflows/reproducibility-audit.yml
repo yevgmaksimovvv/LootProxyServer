@@ -1,41 +1,11 @@
-name: CI reproducibility audit (temporary)
+name: Upstream platform equivalence
 on:
   push:
     branches: [test/15-reproducibility-audit]
 permissions:
   contents: read
-  actions: read
 jobs:
-  reference:
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Review previous complete benchmark artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for run in 48806426010 48815312666 48817339723; do
-            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name performance-evidence --dir "reference/$run"
-          done
-          python3 - <<'PY'
-          import json, pathlib, sys
-          sys.path.insert(0, "scripts")
-          from performance_evaluator import evaluate
-          for folder in sorted(pathlib.Path("reference").iterdir()):
-              root = next(folder.rglob("environment.json")).parent
-              env = json.loads((root / "environment.json").read_text())
-              result = evaluate(*[json.loads((root / filename).read_text()) for filename in
-                  ("trials.json", "network.json", "environment.json", "paper-build.json")],
-                  env["candidate"])
-              summary = {k: env.get(k) for k in ("candidate", "checkout", "upstream", "fixture_sha256", "paper_build", "java", "java_flags", "steady_seconds", "extra_tables")}
-              summary["cpu"] = [s for s in env.get("cpu", "").splitlines() if s.startswith(("Architecture:", "CPU(s):", "Model name:"))]
-              print("REFERENCE", folder.name, json.dumps(summary, sort_keys=True))
-              print("EVALUATION", folder.name, json.dumps(result, sort_keys=True))
-          PY
-  dependency-audit:
+  compare:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -55,47 +25,58 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
         with:
           gradle-version: '9.7.1'
-          cache-read-only: true
-      - name: Build exact upstream inputs
-        run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --build-cache --stacktrace --console=plain
-      - name: Generate review-only dependency metadata and locks
+          cache-disabled: true
+      - name: Compare cold upstream graph and output
+        shell: bash
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/lock-audit.init.gradle" <<'GRADLE'
-          gradle.projectsEvaluated {
-              gradle.rootProject.allprojects { project ->
-                  project.configurations.matching {
-                      it.canBeResolved && it.name in ['compileClasspath', 'runtimeClasspath',
-                          'testCompileClasspath', 'testRuntimeClasspath', 'cpd']
-                  }.all { resolutionStrategy.activateDependencyLocking() }
-              }
-          }
-          GRADLE
-          gradle -p native -I "$RUNNER_TEMP/lock-audit.init.gradle" build smokeFixtureJar --write-locks --write-verification-metadata sha256 --stacktrace --console=plain
-          gradle -p integration/client -I "$RUNNER_TEMP/lock-audit.init.gradle" prepareClientRuntime --write-locks --write-verification-metadata sha256 --stacktrace --console=plain
-      - name: Inventory generated metadata for independent review
-        if: always()
-        run: |
+          mkdir -p evidence
+          lscpu > evidence/cpu.txt
+          printf '%s\n' "$ImageVersion" > evidence/image.txt
+          for variant in default fabric; do
+            git -C upstream clean -fdx
+            flags=()
+            if [[ "$variant" == fabric ]]; then flags=(-Pneoforge_enabled=false -Pforge_enabled=false); fi
+            export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-$variant"
+            /usr/bin/time -f 'WALL_SECONDS=%e' gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar "${flags[@]}" --build-cache --stacktrace --console=plain --profile --info 2>&1 | tee "evidence/$variant.log"
+            cp -r upstream/build/reports/profile "evidence/$variant-profile"
+            VARIANT="$variant" python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          root = pathlib.Path("upstream")
+          entries = {}
+          def record(name, data):
+              assert name not in entries, name
+              entries[name] = hashlib.sha256(data).hexdigest()
+          for module, jar in (("aci", "AdvancedCoreInfo-fabric-26.3-1.7.0.jar"), ("ali", "AdvancedLootInfo-fabric-26.3-2.7.0.jar")):
+              for folder in ("classes/java/main", "resources/main"):
+                  base = root / module / "common/build" / folder
+                  assert base.is_dir()
+                  for p in sorted(base.rglob("*")):
+                      if p.is_file(): record(f"{module}/{folder}/{p.relative_to(base)}", p.read_bytes())
+              for p in sorted((root / module / "common/build/libs").glob("*.jar")) + [root / module / "fabric/build/libs" / jar]:
+                  with zipfile.ZipFile(p) as z:
+                      for info in z.infolist():
+                          if not info.is_dir(): record(f"{module}/{p.name}/{info.filename}", z.read(info))
+              p = root / module / "common/src/main/resources" / (module + ".accesswidener")
+              record(f"{module}/source-accesswidener", p.read_bytes())
+          pathlib.Path(f"evidence/{os.environ['VARIANT']}.json").write_text(json.dumps(entries, sort_keys=True, indent=2))
+          print("CONTENT_ENTRIES", os.environ["VARIANT"], len(entries))
+          PY
+            grep -E "Configure project|BUILD SUCCESSFUL|WALL_SECONDS" "evidence/$variant.log" | tail -40
+          done
           python3 - <<'PY'
-          import pathlib, xml.etree.ElementTree as ET
-          for root in (pathlib.Path("native"), pathlib.Path("integration/client")):
-              for path in sorted(root.rglob("gradle.lockfile")):
-                  print("LOCK", path)
-                  print(path.read_text())
-              for path in sorted(root.rglob("verification-metadata.xml")):
-                  xml = ET.parse(path).getroot()
-                  components = xml.findall(".//{*}component")
-                  print("VERIFICATION INVENTORY", path, len(components), "components", len(xml.findall(".//{*}artifact")), "artifacts")
-                  for c in components:
-                      print("COMPONENT", c.attrib["group"], c.attrib["name"], c.attrib["version"], len(c.findall("{*}artifact")))
+          import json, pathlib
+          a,b=[json.loads(pathlib.Path(f"evidence/{v}.json").read_text()) for v in ("default","fabric")]
+          differences=[k for k in sorted(a.keys() | b.keys()) if a.get(k)!=b.get(k)]
+          print("CONTENT_DIFFERENCES", len(differences), differences[:100])
+          assert not differences
+          log=pathlib.Path("evidence/fabric.log").read_text()
+          import re
+          assert not re.search(r"Configure project :[^\n]*:(?:neo)?forge\b",log)
+          print("EQUIVALENCE PASS")
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: dependency-review-only
-          path: |
-            native/**/gradle.lockfile
-            native/gradle/verification-metadata.xml
-            integration/client/gradle.lockfile
-            integration/client/gradle/verification-metadata.xml
-          if-no-files-found: warn
+          name: platform-equivalence-evidence
+          path: evidence/

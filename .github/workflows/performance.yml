@@ -26,7 +26,6 @@ jobs:
       artifact_name: LootProxyServer-build
 
   benchmark:
-    cache-mode: write
     needs: build
     uses: ./.github/workflows/performance-run.yml
     with:

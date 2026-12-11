@@ -11,6 +11,8 @@ import json
 import ctypes
 import shutil
 
+from gradle_preflight import run_gradle_preflight
+
 root = pathlib.Path(__file__).resolve().parent.parent
 fixture_root = os.environ.get("LOOTPROXY_FIXTURE_ROOT")
 server = pathlib.Path(fixture_root) / "server" if fixture_root else root / "integration" / "server" / "run"
@@ -190,7 +192,12 @@ if scenario not in {"all", "happy-path", "failure-recovery"}:
 if __name__ == "__main__":
     try:
         shutil.copy2(fixture_jar, plugins)
-        s,sl=launch("paper-smoke",["gradle","-p","integration/server","runServer",f"-PagentJar={agent}","--build-cache","--stacktrace","--console=plain"])
+        server_command_line = ["gradle", "-p", "integration/server", "runServer",
+                               f"-PagentJar={agent}", "--build-cache", "--stacktrace", "--console=plain"]
+        # Resolve the plugin classpath before Paper starts. Never retry a running
+        # game or a failed JEI/lifecycle assertion.
+        run_gradle_preflight([*server_command_line, "--dry-run"])
+        s,sl=launch("paper-smoke",server_command_line)
         wait(s,sl,[r"Native ALI snapshot ready",r"Enabling JReiProxyServer",r"Done \("],300)
         env=os.environ.copy()
         # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.

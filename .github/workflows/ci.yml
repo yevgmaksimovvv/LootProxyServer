@@ -50,7 +50,7 @@ jobs:
           git diff --name-only "${BASE_SHA}...${CANDIDATE_SHA}" > changed-files.txt
           cat changed-files.txt
 
-          if grep -Eq '^(native/src/|native/agent/src/|native/.*\.(gradle|properties)$|native/pmd\.xml$|scripts/(performance|smoke|ci_artifact|headless_graphics)\.py$|scripts/test_(ci_artifact|headless_graphics)\.py$|integration/|\.github/(workflows|actions)/)' changed-files.txt; then
+          if grep -Eq '^(native/src/|native/agent/src/|native/.*\.(gradle|properties)$|native/pmd\.xml$|scripts/(performance|smoke|ci_artifact|headless_graphics|gradle_preflight)\.py$|scripts/test_(ci_artifact|headless_graphics|gradle_preflight)\.py$|integration/|\.github/(workflows|actions)/)' changed-files.txt; then
             echo "performance_required=true" >> "$GITHUB_OUTPUT"
           else
             echo "performance_required=false" >> "$GITHUB_OUTPUT"
@@ -64,7 +64,6 @@ jobs:
       artifact_name: LootProxyServer-build
 
   integration-happy-path:
-    cache-mode: write
     needs: [changes, build]
     uses: ./.github/workflows/integration.yml
     with:
@@ -73,7 +72,6 @@ jobs:
       scenario: happy-path
 
   integration-failure-recovery:
-    cache-mode: write
     needs: [changes, build]
     uses: ./.github/workflows/integration.yml
     with:
@@ -82,7 +80,6 @@ jobs:
       scenario: failure-recovery
 
   performance:
-    cache-mode: write
     needs: [changes, build]
     if: needs.changes.outputs.performance_required == 'true'
     uses: ./.github/workflows/performance-run.yml

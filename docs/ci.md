@@ -88,7 +88,7 @@ The action follows this sequence:
 
 1. Check the required packages with `dpkg-query`. If all are installed, return without running APT.
 2. If packages are missing, build a temporary Deb822 source file containing only enabled official Ubuntu `<codename>-updates` and `<codename>-security` binary-package pockets for the runner's native architecture. Base, backports, PPAs and other third-party sources are not refreshed.
-3. Run `apt-get update` against that source file only. The command disables translation and DEP-11 metadata downloads and leaves unrelated APT indexes untouched.
+3. When selective source construction succeeds, run `apt-get update` against that file only, leaving unrelated indexes untouched. If the expected file is missing, empty, unreadable or has no matching enabled Ubuntu pockets, log the actual APT source layout and use normal APT source discovery instead. Both paths disable translation and DEP-11 metadata downloads and fail on update errors. Neither path bypasses APT signature verification.
 4. Resolve the current package plan with `apt-get --print-uris`. Cache only the exact required `.deb` archives. The cache key includes the Ubuntu codename, architecture, package filenames, sizes and archive digests; it does not pin package versions.
 5. Install from the restored archive cache when available. Cache failures are non-fatal: APT can download the same current package plan from the refreshed indexes.
 
@@ -110,6 +110,10 @@ CI concurrency cancels obsolete PR/ref runs when newer commits arrive. The stand
 ## Gradle execution and caching
 
 gradle/actions/setup-gradle@v4 remains the only Gradle User Home cache. Build artifacts are transferred separately with Actions artifacts; no second cache is added for the same Gradle files.
+
+Each reusable integration invocation has a single-value scenario matrix. The matrix value participates in the setup-gradle cache key, separating happy-path and failure/recovery Gradle User Home entries even on the same candidate SHA. Shared immutable dependency entries may still be deduplicated by setup-gradle. No additional Gradle cache is introduced.
+
+Before launching Paper, the smoke harness runs the same Gradle task in dry-run mode to resolve its plugin classpath. Only a Maven Central HTTP 429 dependency-resolution failure is retried, at most twice with 15s and 30s backoff. Each preflight invocation has a 120s timeout; unrelated failures and exhausted retries fail the job. Paper and JEI assertions are never retried.
 
 The build and smoke jobs use Gradle's build cache and allow daemon reuse within their isolated runner. Configuration cache remains disabled: the pinned Paperweight/Loom task graph has not been demonstrated compatible with it in this repository, and the isolated jobs do not share project configuration-cache state. Do not enable it without a dedicated compatibility run.
 
@@ -184,6 +188,8 @@ The six integration jobs in the measured sample runs reported:
 There were no stale-index 404 responses and no second installation attempt in the measured runs. The cache removes repeated archive downloads, but package unpacking/configuration still takes 5–12 seconds; the targeted index refresh also remains part of every run. The cache stores only `/tmp/lootproxy-apt-archives/*.deb`, excluding APT's root-owned `lock` and `partial` entries.
 
 The temporary measurement PR #19 is closed without merging. Its run links and sample SHAs remain available above.
+
+Post-merge [run #48583251357](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48583251357) on runner image `20261207.23.1` failed before game startup: one integration runner had an empty expected `ubuntu.sources`, while the other received Maven Central HTTP 429 resolving Kotlin serialization artifacts. Build, artifact verification and performance passed; the required gate failed and release was skipped. The earlier fast-path measurements do not establish reliability on the newer image.
 
 ## References
 

@@ -49,3 +49,82 @@ The [reference audit](https://github.com/yevgmaksimovvv/LootProxyServer/actions/
 The instrumented baseline adds `phases.json` to the existing evidence artifact. Each phase is written atomically on entry and completion, including nested log waits and failures. Timings use a monotonic clock; logical copied file sizes exclude filesystem allocation and shared Gradle cache usage. The baseline intentionally retains the current sequential launch and waiting behavior. A later optimization must preserve the paired trial methodology and real client checks; compare like-for-like workload and runner identities separately from expanded concurrency coverage.
 
 The candidate shared-runtime path exports the configured `runClient` Java launcher, JVM arguments, resolved classpath and program arguments from Loom after strict dependency verification. It shares prepared classpath/assets, not game state. Explicit transfer waves use one 110-second monotonic deadline (2.5 seconds scheduled start, three 30-second upstream attempts, decoding/diagnostics margin), and persist each observed completion before any stalled client can time out. The actual CI runs determine whether the candidate preserves parity and reduces preparation/launch cost; no measured improvement is claimed until comparable reports complete.
+
+
+### Issue #16: prepared runtime and capacity matrix (candidate)
+
+The direct Java launcher exports the pinned Loom task's actual executable,
+classpath, JVM arguments, program arguments, and explicit run environment
+once, after strict dependency verification. It substitutes only the benchmark
+username and game directory. All clients have independent writable game
+directories; the prepared runtime is shared. [Completed paired run 48857168813](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48857168813)
+verified the original clients and both functional integration scenarios.
+
+| Phase | Instrumented baseline | Prepared JVM |
+|---|---:|---:|
+| Gradle preparation | 40.646 s | 26.265 s |
+| Launch to driver, two clients | 37.723 s | 29.857 s |
+| Initial JEI, two clients | 24.159 s | 35.662 s |
+| Harness elapsed | 393.9 s | 417.3 s |
+
+Baseline: [48854874001](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48854874001).
+Preparation and launch improved in these observations, but total elapsed time
+did not. The prepared runtime is needed to avoid repeated Gradle work as
+concurrency grows. Prepared logical disk usage decreased from 175,031,263 bytes
+(two projects) to 96,164,032 bytes (shared project and two game directories);
+shared Gradle caches and filesystem allocation are excluded. The paired
+expanded payload was 607,316 bytes, 25 chunks; explicit requests took 0.347,
+0.601 and 0.688 s on the first attempt, with a 29.312 s minimum margin.
+These are fixture observations, not a population estimate of public servers.
+
+The matrix adds isolated 1/2/5/10-client jobs, each with ordinary and expanded
+datapacks, real JEI assertions, initial ALI completion observations and
+explicit original requests. Vanilla is measured separately in the 1-client
+job. The paired runner retains its original three sequential baseline/enabled
+trials and two-client expanded workload. Matrix clients use 384 MiB/1 GiB
+heap, 640×480 rendering, reduced render distance and frame limit to limit
+client-side load; timings from different runner classes are not paired
+comparisons. The data observation timestamp is a client tick observation,
+not the exact arrival of the last network packet. Initial readiness includes
+JEI registration; explicit duration uses the original send timestamp.
+For short windows RSS/tick sampling includes 200 ms on either side.
+
+One 240 s driver-launch deadline, one 180 s initial ALI/JEI deadline and one
+110 s explicit-request deadline apply to the entire wave. The latter covers
+the scheduled 2.5 s delay and three upstream 30 s attempts plus diagnostics;
+the first 30 s attempt remains the operational acceptance boundary. Group
+disconnect has one 60 s deadline. Group process termination sends TERM to
+all clients before waiting for up to 15 s, then KILL to survivors with a
+10 s deadline and fails the scenario on escalation. Partial phase/client
+evidence and logs are retained. The final matrix requires complete evidence
+for all counts and both fixtures, validates size/hash, requests and expanded
+queue overlap, and separates initial synchronization from explicit transfer.
+
+#### Historical paired budget
+
+The versioned [budget](performance-budget.json) is a developer-proposed
+calibration for independent review in PR #30. Its source is the [artifact
+audit](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48821341591/job/150110699474),
+which validates [48815312666](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48815312666)
+and [48817339723](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48817339723).
+Both use four logical CPUs on AMD EPYC 7763, the same runner image
+20261129.15.1, pinned upstream, fixture, Paper 272 and JDK/Gradle versions.
+Intel run 48806426010 is excluded because its older evidence schema fails
+current validation; one cannot infer an Intel budget from AMD results.
+The raw six pairs are retained, not just averages.
+
+For each metric, the maximum historical individual enabled-minus-baseline
+delta (floored at zero) plus maximum observed within-run baseline range is
+the conservative median-delta allowance. Twice the maximum baseline range
+is the noise ceiling. Two reference runs are a small sample, not a confidence
+interval; do not broaden identity matching or change limits to make a run
+pass. Missing or unmatched identity is uncalibrated, excessive baseline
+noise is noisy, malformed evidence is invalid, and operational or calibrated
+exceedance is a regression. The required paired gate and matrix aggregate
+use `--budget` and `--require-calibrated`: only calibrated PASS is
+acceptable. A new runner image, CPU class or runtime requires reviewed
+reference evidence before claiming historical comparability.
+
+The expanded capacity results, two complete comparable matrix runs and
+the final scheduler decision remain outstanding. No production scheduler
+change is included.

@@ -3,6 +3,11 @@ name: Build candidate
 on:
   workflow_call:
     inputs:
+      cache_write:
+        description: Permit the designated cache writer in its own ref scope.
+        required: false
+        type: boolean
+        default: false
       cache_disabled:
         description: Bypass dependency caches for measured cold-cache runs.
         required: false
@@ -35,6 +40,11 @@ jobs:
       candidate_sha: ${{ inputs.candidate_sha }}
       artifact_name: ${{ inputs.artifact_name }}
     steps:
+      - name: Record early runner identity
+        run: |
+          mkdir -p "$RUNNER_TEMP/lootproxy-diagnostics"
+          printf 'ImageOS=%s\nImageVersion=%s\nRunnerOS=%s\nRunnerArch=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$RUNNER_OS" "$RUNNER_ARCH" > "$RUNNER_TEMP/lootproxy-diagnostics/runner.txt"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.candidate_sha }}
@@ -62,12 +72,19 @@ jobs:
         with:
           gradle-version: '9.7.1'
           cache-disabled: ${{ inputs.cache_disabled }}
+          cache-read-only: ${{ !inputs.cache_write }}
 
       - name: Build pinned ALI and ACI
-        run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --build-cache --stacktrace --console=plain
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --build-cache --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/lootproxy-diagnostics/upstream-build.log"
 
       - name: Build bridge, tests, static checks and smoke fixture
-        run: gradle -p native build smokeFixtureJar --build-cache --stacktrace --console=plain
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle -p native build smokeFixtureJar --build-cache --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/lootproxy-diagnostics/native-build.log"
 
       - name: Record agent dependency resolution
         run: |
@@ -121,6 +138,7 @@ jobs:
         with:
           name: build-diagnostics
           path: |
+            ${{ runner.temp }}/lootproxy-diagnostics/
             native/build/reports/
             native/agent/build/reports/
           if-no-files-found: warn

@@ -3,6 +3,11 @@ name: Integration scenario
 on:
   workflow_call:
     inputs:
+      cache_write:
+        description: Permit the designated cache writer in its own ref scope.
+        required: false
+        type: boolean
+        default: false
       cache_disabled:
         description: Bypass dependency caches for measured cold-cache runs.
         required: false
@@ -37,6 +42,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
+      - name: Record early runner identity
+        run: |
+          mkdir -p "$RUNNER_TEMP/lootproxy-diagnostics"
+          printf 'ImageOS=%s\nImageVersion=%s\nRunnerOS=%s\nRunnerArch=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$RUNNER_OS" "$RUNNER_ARCH" > "$RUNNER_TEMP/lootproxy-diagnostics/runner.txt"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.candidate_sha }}
@@ -83,7 +93,7 @@ jobs:
         with:
           gradle-version: '9.7.1'
           cache-disabled: ${{ inputs.cache_disabled }}
-          cache-read-only: ${{ inputs.scenario != 'happy-path' || github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ !inputs.cache_write }}
           gradle-home-cache-excludes: |
             caches/build-cache-1
 
@@ -91,6 +101,7 @@ jobs:
         uses: ./.github/actions/setup-headless-graphics
         with:
           cache-disabled: ${{ inputs.cache_disabled }}
+          cache-write: ${{ inputs.cache_write && inputs.scenario == 'happy-path' }}
 
       - name: Run original ALI/ACI + JEI integration
         env:
@@ -117,6 +128,7 @@ jobs:
           name: integration-${{ matrix.scenario }}-logs
           path: |
             ci-diagnostics/
+            ${{ runner.temp }}/lootproxy-diagnostics/
             paper-smoke.log
             fabric-smoke.log
             integration/server/run/logs/latest.log

@@ -4,6 +4,9 @@ inputs:
   cache-disabled:
     description: Bypass the exact APT archive cache for a cold-cache measurement.
     default: 'false'
+  cache-write:
+    description: Permit only the designated happy-path job to save an exact package plan.
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -19,7 +22,7 @@ runs:
     - name: Cache exact APT package archives
       id: apt-cache
       if: steps.plan.outputs.install_required == 'true' && inputs.cache-disabled != 'true'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       continue-on-error: true
       with:
         path: /tmp/lootproxy-apt-archives/*.deb
@@ -35,3 +38,11 @@ runs:
       run: |
         echo "APT archive cache hit: $LOOTPROXY_APT_CACHE_HIT" | tee ci-diagnostics/apt-cache.txt
         python3 scripts/headless_graphics.py install 2>&1 | tee ci-diagnostics/apt-install.log
+
+    - name: Save exact APT package archives
+      if: steps.plan.outputs.install_required == 'true' && inputs.cache-disabled != 'true' && inputs.cache-write == 'true' && steps.apt-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: /tmp/lootproxy-apt-archives/*.deb
+        key: headless-graphics-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache_key }}

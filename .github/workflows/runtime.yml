@@ -18,6 +18,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
+      - name: Record early runner identity
+        run: |
+          mkdir -p "$RUNNER_TEMP/lootproxy-diagnostics"
+          printf 'ImageOS=%s\nImageVersion=%s\nRunnerOS=%s\nRunnerArch=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$RUNNER_OS" "$RUNNER_ARCH" > "$RUNNER_TEMP/lootproxy-diagnostics/runner.txt"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.candidate_sha }}
@@ -54,5 +59,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runtime-preparation-diagnostics
-          path: ci-diagnostics/
+          path: |
+            ci-diagnostics/
+            ${{ runner.temp }}/lootproxy-diagnostics/
           if-no-files-found: error

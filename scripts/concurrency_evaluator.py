@@ -148,7 +148,7 @@ def read(root, name):
     return json.loads((root / name).read_text(encoding="utf-8"))
 
 
-def aggregate(root, candidate):
+def aggregate(root, candidate, budget=None, require_calibrated=False):
     environments = list(root.rglob("environment.json"))
     reports = {}
     paired = None
@@ -161,6 +161,9 @@ def aggregate(root, candidate):
             if paired is not None:
                 raise ValueError("Duplicate paired scenario")
             paired = evaluate(read(folder, "trials.json"), read(folder, "network.json"), env, paper, candidate)
+            if budget is not None:
+                from performance_budget import apply_budget
+                paired = apply_budget(paired, env, budget)
             paired["fixture_sha256"] = env["fixture_sha256"]
         else:
             if count in reports:
@@ -168,12 +171,15 @@ def aggregate(root, candidate):
             reports[count] = evaluate_concurrency(read(folder, "concurrency.json"), env, paper, candidate, count)
     if paired is None or set(reports) != set(COUNTS):
         raise ValueError("Missing paired or concurrency scenario")
-    if paired["status"] in {"invalid", "regression"} or any(row["status"] != "pass" for row in reports.values()):
+    if (paired["status"] in {"invalid", "regression"}
+            or require_calibrated and paired["status"] != "pass"
+            or any(row["status"] != "pass" for row in reports.values())):
         return {"status": "failed", "paired": paired, "concurrency": reports}
     if (len({row["fixtures"]["ordinary"]["fixture_sha256"] for row in reports.values()}) != 1
             or {row["fixtures"]["expanded"]["fixture_sha256"] for row in reports.values()} != {paired["fixture_sha256"]}):
         raise ValueError("Inconsistent fixture identity across matrix")
-    return {"status": "operational-pass", "paired": paired, "concurrency": reports}
+    return {"status": "pass" if paired["status"] == "pass" else "operational-pass",
+            "paired": paired, "concurrency": reports}
 
 
 def main():
@@ -182,10 +188,15 @@ def main():
     parser.add_argument("--candidate-sha", required=True)
     parser.add_argument("--count", type=int, choices=COUNTS)
     parser.add_argument("--aggregate", action="store_true")
+    parser.add_argument("--budget", type=Path)
+    parser.add_argument("--require-calibrated", action="store_true")
     args = parser.parse_args()
     try:
         if args.aggregate:
-            result = aggregate(args.results, args.candidate_sha)
+            if args.require_calibrated and not args.budget:
+                raise ValueError("Required historical budget missing")
+            budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
+            result = aggregate(args.results, args.candidate_sha, budget, args.require_calibrated)
         else:
             result = evaluate_concurrency(read(args.results, "concurrency.json"),
                                           read(args.results, "environment.json"),

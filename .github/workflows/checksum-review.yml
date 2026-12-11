@@ -1,4 +1,4 @@
-name: Audit cached snapshot aliases
+name: Audit spark snapshot aliases
 on:
   push:
     branches: [test/15-checksum-review]
@@ -10,19 +10,28 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Compare cached verification report and independently pinned checksums
+      - name: Match cached content-addressed paths against official downloaded bytes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16546174642/zip" > report.zip
-          unzip -q report.zip -d report
+          gh run download 48827317088 --repo "$GITHUB_REPOSITORY" --name dependency-checksum-review --dir second
           python3 - <<'PY'
-          import pathlib,re
-          from html import unescape
-          for p in pathlib.Path("report").rglob("*verification-report.html"):
-              print("REPORT",p)
-              s=unescape(p.read_text())
-              for m in re.finditer(r"spark-api",s):
-                  print(s[max(0,m.start()-250):m.start()+1600])
+          import hashlib, pathlib, re, urllib.request
+          log=(pathlib.Path("second/evidence")/"native.log").read_text()
+          urls=sorted(set(re.findall(r"Downloading (https://[^\s]+spark-api[^\s]+) to ",log)))
+          print("SOURCE_URLS",urls)
+          expected={
+              "jar":("aff109f15c4c8c1a3d8d2d30cab60bcc9388e513","f99a3ba0cd3df1aee7b8f285fe7967a28d9c0cea37fa6621b643da919dcfb819"),
+              "module":("51c3ae1bda70fece0ee1cd129f727ef4b86f1a94","2833ec9725ab30f0ff924ba7968f34ca6094ff3e002e399a8b9220975aab922d"),
+          }
+          for suffix,(sha1,sha256) in expected.items():
+              matches=[u for u in urls if u.endswith("."+suffix) and "20240720.200737-2" in u]
+              assert matches,(suffix,urls)
+              url=matches[0]
+              with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"Gradle/9.7.1"}),timeout=60) as response:
+                  data=response.read()
+              actual=(hashlib.sha1(data).hexdigest(),hashlib.sha256(data).hexdigest())
+              print("SOURCE_MATCH",suffix,url,actual,flush=True)
+              assert actual==(sha1,sha256),(suffix,actual)
           PY

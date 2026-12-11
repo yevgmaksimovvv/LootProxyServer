@@ -1,22 +1,33 @@
-name: Upstream platform equivalence
+name: CI acceptance audit
 on:
   push:
     branches: [test/15-reproducibility-audit]
 permissions:
   contents: read
+  actions: read
 jobs:
-  compare:
+  audit:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
+      - name: Extract measured Gradle configuration/task timings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 48828106755 --repo "$GITHUB_REPOSITORY" --name platform-equivalence-evidence --dir profiles
+          python3 - <<'PY'
+          import pathlib,re
+          for variant in ("default","fabric"):
+              p=next(pathlib.Path("profiles").rglob(f"{variant}-profile/*.html"))
+              content=p.read_text()
+              for label in ("Total Build Time","Configuring Projects","Task Execution","Dependency Resolution"):
+                  match=re.search(r"<td>"+label+r"</td>\s*<td[^>]*>([^<]+)</td>",content)
+                  if match: print("PROFILE",variant,label,match[1])
+              print("RUNNER",variant,(pathlib.Path("profiles/cpu.txt").read_text().split("Model name:")[1].splitlines()[0]).strip())
+          PY
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: yanny7/AdvancedLootInfo
-          ref: c8818b43eb006f68c342e40096ff1efa3e120fd9
-          path: upstream
+          ref: 0b057faf6d1ddd048d621bed8eb8b3390f9506cb
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
@@ -26,64 +37,26 @@ jobs:
         with:
           gradle-version: '9.7.1'
           cache-disabled: true
-      - name: Compare cold upstream graph and output
-        shell: bash
+      - name: Reject tampered external plugin metadata
         run: |
           set -euo pipefail
-          mkdir -p evidence
-          lscpu > evidence/cpu.txt
-          printf '%s\n' "$ImageVersion" > evidence/image.txt
-          for variant in default fabric; do
-            git -C upstream clean -fdx
-            flags=()
-            if [[ "$variant" == fabric ]]; then flags=(-Pneoforge_enabled=false -Pforge_enabled=false); fi
-            export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-$variant"
-            /usr/bin/time -f 'WALL_SECONDS=%e' gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar "${flags[@]}" --build-cache --stacktrace --console=plain --profile --info 2>&1 | tee "evidence/$variant.log"
-            cp -r upstream/build/reports/profile "evidence/$variant-profile"
-            grep -E 'Total Build Time|Configuring Projects|Task Execution|Dependency Resolution|<td>[0-9].*s</td>' upstream/build/reports/profile/*.html | head -30 || true
-            VARIANT="$variant" python3 - <<'PY'
-          import hashlib, json, os, pathlib, re, zipfile
-          root = pathlib.Path("upstream")
-          entries = {}
-          def record(name, data):
-              # Architectury's getUniqueIdentifier persists a random UUID under
-              # the project build directory. Normalize only the generated
-              # injector package identifier, preserving all other class bytes.
-              pattern = rb"(architectury_inject_[A-Za-z0-9_]+?_)[0-9a-f]{32}(_[0-9a-f]{64}[A-Za-z0-9]+/PlatformMethods)"
-              name = re.sub(pattern, lambda m: m[1]+b"0"*32+m[2], name.encode()).decode()
-              data = re.sub(pattern, lambda m: m[1]+b"0"*32+m[2], data)
-              assert name not in entries, name
-              entries[name] = hashlib.sha256(data).hexdigest()
-          for module, jar in (("aci", "AdvancedCoreInfo-fabric-26.3-1.7.0.jar"), ("ali", "AdvancedLootInfo-fabric-26.3-2.7.0.jar")):
-              for folder in ("classes/java/main", "resources/main"):
-                  base = root / module / "common/build" / folder
-                  assert base.is_dir()
-                  for p in sorted(base.rglob("*")):
-                      if p.is_file(): record(f"{module}/{folder}/{p.relative_to(base)}", p.read_bytes())
-              for p in sorted((root / module / "common/build/libs").glob("*.jar")) + [root / module / "fabric/build/libs" / jar]:
-                  with zipfile.ZipFile(p) as z:
-                      for info in z.infolist():
-                          if not info.is_dir(): record(f"{module}/{p.name}/{info.filename}", z.read(info))
-              p = root / module / "common/src/main/resources" / (module + ".accesswidener")
-              record(f"{module}/source-accesswidener", p.read_bytes())
-          pathlib.Path(f"evidence/{os.environ['VARIANT']}.json").write_text(json.dumps(entries, sort_keys=True, indent=2))
-          print("CONTENT_ENTRIES", os.environ["VARIANT"], len(entries))
-          PY
-            grep -E "Configure project|BUILD SUCCESSFUL|WALL_SECONDS" "evidence/$variant.log" | tail -40
-          done
           python3 - <<'PY'
-          import json, pathlib
-          a,b=[json.loads(pathlib.Path(f"evidence/{v}.json").read_text()) for v in ("default","fabric")]
-          differences=[k for k in sorted(a.keys() | b.keys()) if a.get(k)!=b.get(k)]
-          print("CONTENT_DIFFERENCES", len(differences), differences[:100])
-          assert not differences
-          log=pathlib.Path("evidence/fabric.log").read_text()
-          import re
-          assert not re.search(r"Configure project :[^\n]*:(?:neo)?forge\b",log)
-          print("EQUIVALENCE PASS")
+          import pathlib,re
+          p=pathlib.Path("integration/client/gradle/verification-metadata.xml")
+          s=p.read_text()
+          pattern=r'(<artifact name="dev\.architectury\.loom\.gradle\.plugin-1\.17\.493\.pom">\s*<sha256 value=")[a-f0-9]{64}'
+          s,n=re.subn(pattern,lambda m:m[1]+"0"*64,s)
+          assert n==1
+          p.write_text(s)
           PY
+          if gradle -p integration/client help --dependency-verification strict --console=plain --info > negative.log 2>&1; then
+            echo "Unexpected acceptance of corrupted plugin checksum"; exit 1
+          fi
+          grep -i 'dependency verification failed' negative.log
+          grep 'dev.architectury.loom.gradle.plugin-1.17.493.pom' negative.log
+          echo "NEGATIVE_CHECK PASS: strict plugin metadata verification rejected the changed pin"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: platform-equivalence-evidence
-          path: evidence/
+          name: negative-checksum-evidence
+          path: negative.log

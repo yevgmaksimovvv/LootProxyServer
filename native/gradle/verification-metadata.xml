@@ -727,11 +727,25 @@
          </artifact>
       </component>
       <component group="me.lucko" name="spark-api" version="0.1-20240720.200737-2">
+         <artifact name="spark-api-0.1-SNAPSHOT.jar">
+            <sha256 value="f99a3ba0cd3df1aee7b8f285fe7967a28d9c0cea37fa6621b643da919dcfb819" origin="Official timestamped artifact and cached alias verified in #48831866723" />
+         </artifact>
+         <artifact name="spark-api-0.1-SNAPSHOT.module">
+            <sha256 value="2833ec9725ab30f0ff924ba7968f34ca6094ff3e002e399a8b9220975aab922d" origin="Official timestamped artifact and cached alias verified in #48831866723" />
+         </artifact>
          <artifact name="spark-api-0.1-20240720.200737-2.jar">
             <sha256 value="f99a3ba0cd3df1aee7b8f285fe7967a28d9c0cea37fa6621b643da919dcfb819" origin="Independently reviewed #48821341591 and #48827317088" />
          </artifact>
          <artifact name="spark-api-0.1-20240720.200737-2.module">
             <sha256 value="2833ec9725ab30f0ff924ba7968f34ca6094ff3e002e399a8b9220975aab922d" origin="Independently reviewed #48821341591 and #48827317088" />
+         </artifact>
+      </component>
+      <component group="me.lucko" name="spark-api" version="0.1-SNAPSHOT">
+         <artifact name="spark-api-0.1-SNAPSHOT.jar">
+            <sha256 value="f99a3ba0cd3df1aee7b8f285fe7967a28d9c0cea37fa6621b643da919dcfb819" origin="Official timestamped artifact and cached alias verified in #48831866723" />
+         </artifact>
+         <artifact name="spark-api-0.1-SNAPSHOT.module">
+            <sha256 value="2833ec9725ab30f0ff924ba7968f34ca6094ff3e002e399a8b9220975aab922d" origin="Official timestamped artifact and cached alias verified in #48831866723" />
          </artifact>
       </component>
       <component group="me.lucko" name="spark-paper" version="1.10.191">

@@ -1,5 +1,7 @@
-# Agent runtimeClasspath resolution recorded in CI run 48817339723.
-# Update only after reviewing dependency resolution.
-net.fabricmc:access-widener:2.1.0=runtimeClasspath
-org.ow2.asm:asm:9.10.1=runtimeClasspath
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+# To regenerate this file, run: ./gradlew :agent:dependencies --write-locks
+net.fabricmc:access-widener:2.1.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+org.ow2.asm:asm:9.10.1=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 empty=

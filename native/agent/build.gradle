@@ -14,7 +14,7 @@ dependencies {
     implementation 'org.ow2.asm:asm:9.10.1'
 }
 // Lock the agent's controlled production runtime graph. Do not silently update it.
-configurations.runtimeClasspath {
+configurations.matching { it.canBeResolved && it.name in ['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath', 'cpd'] }.all {
     resolutionStrategy.activateDependencyLocking()
 }
 dependencyLocking {

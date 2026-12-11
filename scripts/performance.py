@@ -190,7 +190,7 @@ def client_project(name):
     if not re.fullmatch(r"[A-Za-z0-9]+", name):
         raise RuntimeError(f"Invalid performance client name: {name}")
     reset_owned_directory(target, ROOT)
-    for entry in ("src", "build.gradle", "settings.gradle"):
+    for entry in ("src", "build.gradle", "settings.gradle", "gradle.lockfile"):
         path = source / entry
         if path.is_dir():
             shutil.copytree(path, target / entry)

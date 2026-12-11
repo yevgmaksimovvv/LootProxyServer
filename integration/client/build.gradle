@@ -37,3 +37,11 @@ tasks.register('prepareClientRuntime') {
         println "Prepared Fabric client runtime: ${runtime.size()} classpath entries"
     }
 }
+
+configurations.matching { it.canBeResolved && it.name in ['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath', 'cpd'] }.all {
+    resolutionStrategy.activateDependencyLocking()
+}
+
+dependencyLocking {
+    lockMode = LockMode.STRICT
+}

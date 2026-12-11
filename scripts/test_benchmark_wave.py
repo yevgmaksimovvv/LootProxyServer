@@ -46,5 +46,33 @@ class WaveTests(unittest.TestCase):
                 self.assertIn(detail, str(error.exception))
 
 
+    def test_cleanup_signals_every_client_before_waiting(self):
+        self.assertTrue(hasattr(performance, "stop_groups"))
+        import signal
+        clock = [0.0]
+        events = []
+        class Process:
+            def __init__(self, pid):
+                self.pid = pid
+                self.stopped = False
+            def poll(self):
+                return 0 if self.stopped else None
+        a, b = Process(10), Process(20)
+        def kill(pid, sig):
+            events.append((pid, sig, clock[0]))
+            if sig == signal.SIGKILL:
+                (a if pid == 10 else b).stopped = True
+        def sleep(seconds):
+            clock[0] += seconds
+            if clock[0] >= 0.5:
+                a.stopped = True
+        with self.assertRaisesRegex(RuntimeError, "beta"):
+            performance.stop_groups([("alpha", a), ("beta", b)], 1, 1,
+                                    clock=lambda: clock[0], sleep=sleep, signal_group=kill)
+        self.assertEqual(events[:2], [(10, signal.SIGTERM, 0), (20, signal.SIGTERM, 0)])
+        self.assertEqual(events[2], (20, signal.SIGKILL, 1))
+        self.assertLessEqual(clock[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

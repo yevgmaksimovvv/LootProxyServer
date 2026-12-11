@@ -19,6 +19,7 @@ class ChunkSplitterTest {
         assertEquals(2, output.size());
         assertArrayEquals(new byte[]{1, 2}, output.get(0));
         assertArrayEquals(new byte[]{3, 4}, output.get(1));
+        assertEquals(4, output.stream().mapToInt(chunk -> chunk.length).sum());
     }
 
     @Test

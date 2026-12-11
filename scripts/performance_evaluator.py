@@ -25,10 +25,48 @@ def number(value, name):
     return value
 
 
-def positive(value, name):
-    if number(value, name) <= 0:
-        raise ValueError(f"{name}: expected positive measurement")
+def positive_integer(value, name):
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{name}: expected positive integer")
     return value
+
+
+def log_integer(value, name):
+    # re.findall() in performance.py serializes log captures as decimal strings.
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]+", value):
+        raise ValueError(f"{name}: expected decimal log capture")
+    return positive_integer(int(value), name)
+
+
+def transfer_duration(client, requests):
+    first = positive_integer(client["first_send_ms"], "first send timestamp")
+    last = positive_integer(client["last_send_ms"], "last send timestamp")
+    complete = positive_integer(client["complete_ms"], "completion timestamp")
+    attempts = positive_integer(client["attempts"], "attempts")
+    sends = client["sends"]
+    if not 1 <= attempts <= 3 or not isinstance(sends, list) or len(sends) != attempts:
+        raise ValueError("Inconsistent send attempt count")
+    timestamps = []
+    for index, event in enumerate(sends, 1):
+        if not isinstance(event, (list, tuple)) or len(event) != 2:
+            raise ValueError("Malformed send record")
+        timestamp, sequence = event
+        if log_integer(sequence, "send sequence") != index:
+            raise ValueError("Inconsistent send sequence")
+        timestamps.append(log_integer(timestamp, "send timestamp"))
+    if timestamps[0] != first or timestamps[-1] != last or not first <= last <= complete:
+        raise ValueError("Inconsistent send/completion timestamps")
+    if any(b <= a for a, b in zip(timestamps, timestamps[1:])):
+        raise ValueError("Send timestamps are not increasing")
+    if len(requests) != attempts:
+        raise ValueError("Server request count differs from client attempts")
+    for sent, received, end in zip(timestamps, requests, timestamps[1:] + [complete]):
+        if not sent <= received <= end:
+            raise ValueError("Server request outside corresponding send/completion interval")
+    duration = (complete - first) / 1000
+    if number(client["completion_seconds"], "transfer duration") != duration:
+        raise ValueError("Transfer duration differs from raw timestamps")
+    return duration, attempts
 
 
 def evaluate(trials, network, environment, paper, candidate):
@@ -62,7 +100,7 @@ def evaluate(trials, network, environment, paper, candidate):
                     raise ValueError(f"Negative measurement: {name}")
             for name in ("mspt", "heap_used_bytes", "rss_kib"):
                 distribution = row["windows"]["steady"][name]
-                positive(distribution["n"], name + " sample count")
+                positive_integer(distribution["n"], name + " sample count")
                 previous = -1
                 for quantile in ("median", "p95", "p99", "max"):
                     current = number(distribution[quantile], name + " " + quantile)
@@ -70,33 +108,38 @@ def evaluate(trials, network, environment, paper, candidate):
                         raise ValueError(f"Invalid {name} distribution")
                     previous = current
         final = rows["pair-3-enabled"]
-        if final["windows"]["two_transfers"]["max_active_transfers"] < 2:
+        if positive_integer(final["windows"]["two_transfers"]["max_active_transfers"],
+                            "max active transfers") != 2:
             raise ValueError("No witnessed concurrent transfers")
         if set(network) != {"single", "overlap"}:
             raise ValueError("Missing transfer waves")
         digests = set()
         transfers = []
-        for wave, count in (("single", 1), ("overlap", 2)):
+        for wave, names in (("single", {"PerfAlpha"}), ("overlap", {"PerfAlpha", "PerfBeta"})):
             group = network[wave]
             clients = group["clients"]
-            if len(clients) != count or len({c["client"] for c in clients}) != count:
-                raise ValueError(f"Invalid client count for {wave}")
-            if len({request[0] for request in group["server_requests"]}) != count:
-                raise ValueError(f"Missing server-side request evidence for {wave}")
+            # The harness stores project.name (perf-<username>), while the
+            # server probe records the actual login name passed to runClient.
+            if len(clients) != len(names) or {c["client"] for c in clients} != {"perf-" + n for n in names}:
+                raise ValueError(f"Unexpected client identities for {wave}")
+            requests = {name: [] for name in names}
+            for event in group["server_requests"]:
+                if not isinstance(event, (list, tuple)) or len(event) != 2:
+                    raise ValueError("Malformed server request")
+                name, timestamp = event
+                if name not in requests:
+                    raise ValueError(f"Unexpected server request identity for {wave}")
+                requests[name].append(log_integer(timestamp, "server request timestamp"))
+            published_bytes = positive_integer(final["snapshot_reload_bytes_chunks_ms"][0], "published bytes")
             for client in clients:
                 digest = client["sha256"]
                 if not re.fullmatch(r"[a-f0-9]{64}", digest):
                     raise ValueError("Invalid snapshot digest")
                 digests.add(digest)
-                if positive(client["bytes"], "bytes") != final["snapshot_reload_bytes_chunks_ms"][0]:
+                if positive_integer(client["bytes"], "bytes") != published_bytes:
                     raise ValueError("Transfer size differs from published snapshot")
-                positive(client["decoded_loot_entries"], "decoded entries")
-                duration = number(client["completion_seconds"], "transfer duration")
-                if duration < 0:
-                    raise ValueError("Negative completion time")
-                attempts = positive(client["attempts"], "attempts")
-                if not isinstance(attempts, int):
-                    raise ValueError("Non-integer attempts")
+                positive_integer(client["decoded_loot_entries"], "decoded entries")
+                duration, attempts = transfer_duration(client, requests[client["client"].removeprefix("perf-")])
                 transfers.append({"wave": wave, "seconds": duration, "attempts": attempts})
         if len(digests) != 1:
             raise ValueError("Snapshot hash mismatch across waves")
@@ -123,7 +166,7 @@ def evaluate(trials, network, environment, paper, candidate):
             return {**report, "status": "regression", "reason": "Enabled median p95 MSPT exhausted the 50ms tick budget"}
         return {**report, "status": "inconclusive",
                 "reason": "Operational limits satisfied; historical calibration deferred to #16"}
-    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError) as error:
         return {"status": "invalid", "reason": str(error)}
 
 

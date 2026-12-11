@@ -29,3 +29,5 @@ class ChunkSplitterTest {
         assertThrows(IllegalArgumentException.class, () -> ChunkSplitter.split(List.of(new byte[1]), 0, 10));
     }
 }
+
+// PR-scoped cache priming sample.

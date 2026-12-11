@@ -1,62 +1,14 @@
-name: CI acceptance audit
+name: P1 evaluator regression red
 on:
   push:
     branches: [test/15-reproducibility-audit]
 permissions:
   contents: read
-  actions: read
 jobs:
-  audit:
+  red:
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     steps:
-      - name: Extract measured Gradle configuration/task timings
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download 48828106755 --repo "$GITHUB_REPOSITORY" --name platform-equivalence-evidence --dir profiles
-          python3 - <<'PY'
-          import pathlib,re
-          for variant in ("default","fabric"):
-              p=next(pathlib.Path("profiles").rglob(f"{variant}-profile/*.html"))
-              content=p.read_text()
-              for label in ("Total Build Time","Configuring Projects","Task Execution","Dependency Resolution"):
-                  match=re.search(r"<td>"+label+r"</td>\s*<td[^>]*>([^<]+)</td>",content)
-                  if match: print("PROFILE",variant,label,match[1])
-              print("RUNNER",variant,(pathlib.Path("profiles/cpu.txt").read_text().split("Model name:")[1].splitlines()[0]).strip())
-          PY
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 0b057faf6d1ddd048d621bed8eb8b3390f9506cb
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
-        with:
-          distribution: temurin
-          java-version: '25'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
-        with:
-          gradle-version: '9.7.1'
-          cache-disabled: true
-      - name: Reject tampered external plugin metadata
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import pathlib,re
-          p=pathlib.Path("integration/client/gradle/verification-metadata.xml")
-          s=p.read_text()
-          pattern=r'(<artifact name="dev\.architectury\.loom\.gradle\.plugin-1\.17\.493\.pom">\s*<sha256 value=")[a-f0-9]{64}'
-          s,n=re.subn(pattern,lambda m:m[1]+"0"*64,s)
-          assert n==1
-          p.write_text(s)
-          PY
-          if gradle -p integration/client help --dependency-verification strict --console=plain --info > negative.log 2>&1; then
-            echo "Unexpected acceptance of corrupted plugin checksum"; exit 1
-          fi
-          grep -i 'dependency verification failed' negative.log
-          grep 'dev.architectury.loom.gradle.plugin-1.17.493.pom' negative.log
-          echo "NEGATIVE_CHECK PASS: strict plugin metadata verification rejected the changed pin"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: negative-checksum-evidence
-          path: negative.log
+      - run: python3 -m unittest discover -s scripts -p 'test_performance_evaluator.py' -v

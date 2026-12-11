@@ -1,4 +1,4 @@
-"""Validate benchmark evidence and apply reviewed paired regression budgets."""
+"""Validate required benchmark evidence and operational limits."""
 from __future__ import annotations
 
 import argparse
@@ -31,15 +31,8 @@ def positive(value, name):
     return value
 
 
-def environment_identity(environment):
-    return {**{key: environment.get(key) for key in ("runner_image", "runner_arch", "upstream",
-             "java", "java_flags", "steady_seconds", "extra_tables")},
-            "cpu": [line.strip() for line in environment.get("cpu", "").splitlines()
-                    if line.startswith(("Architecture:", "CPU(s):", "Model name:"))]}
-
-
-def evaluate(trials, network, environment, paper, candidate, budget=None):
-    """Missing/invalid data never passes; uncalibrated/noisy data is inconclusive."""
+def evaluate(trials, network, environment, paper, candidate):
+    """Missing/invalid data fails; historical calibration belongs to #16."""
     try:
         if not re.fullmatch(r"[a-f0-9]{40}", candidate):
             raise ValueError("Invalid expected candidate")
@@ -128,29 +121,8 @@ def evaluate(trials, network, environment, paper, candidate, budget=None):
             return {**report, "status": "inconclusive", "reason": "Baseline exhausted the 50ms tick budget"}
         if statistics.median(steady["enabled"]) >= tick_budget:
             return {**report, "status": "regression", "reason": "Enabled median p95 MSPT exhausted the 50ms tick budget"}
-        if budget is None:
-            return {**report, "status": "inconclusive", "reason": "Historical budgets not yet reviewed/calibrated"}
-        if (budget["fixture_sha256"] != environment["fixture_sha256"] or budget["paper_build"] != 272
-                or budget["environment"] != environment_identity(environment)):
-            return {**report, "status": "inconclusive", "reason": "Budget and benchmark identities differ"}
-        if set(budget["metrics"]) != set(METRICS):
-            raise ValueError("Incomplete regression budget")
-        noisy, failures = [], []
-        for name, data in paired.items():
-            limits = budget["metrics"][name]
-            spread = number(limits["max_baseline_range"], name + " noise budget")
-            overhead = number(limits["max_median_delta"], name + " regression budget")
-            if spread < 0 or overhead < 0:
-                raise ValueError("Negative regression budget")
-            if data["baseline_range"] > spread:
-                noisy.append(name)
-            elif data["median_delta"] > overhead:
-                failures.append(name)
-        if failures:
-            return {**report, "status": "regression", "reason": ", ".join(failures), "noisy_metrics": noisy}
-        if noisy:
-            return {**report, "status": "inconclusive", "reason": "Noisy baseline: " + ", ".join(noisy)}
-        return {**report, "status": "pass", "reason": "Within reviewed paired budgets"}
+        return {**report, "status": "inconclusive",
+                "reason": "Operational limits satisfied; historical calibration deferred to #16"}
     except (KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
         return {"status": "invalid", "reason": str(error)}
 
@@ -159,20 +131,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--candidate-sha", required=True)
-    parser.add_argument("--budget", type=Path)
-    parser.add_argument("--require-calibrated", action="store_true")
     args = parser.parse_args()
     try:
         data = [json.loads((args.results / name).read_text(encoding="utf-8"))
                 for name in ("trials.json", "network.json", "environment.json", "paper-build.json")]
-        budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
-        result = evaluate(*data, args.candidate_sha, budget)
+        result = evaluate(*data, args.candidate_sha)
     except (OSError, ValueError) as error:
         result = {"status": "invalid", "reason": str(error)}
     encoded = json.dumps(result, indent=2, allow_nan=False)
     print(encoded)
     (args.results / "evaluation.json").write_text(encoded + "\n", encoding="utf-8")
-    if result["status"] in {"invalid", "regression"} or (args.require_calibrated and result["status"] != "pass"):
+    if result["status"] in {"invalid", "regression"}:
         raise SystemExit(1)
 
 

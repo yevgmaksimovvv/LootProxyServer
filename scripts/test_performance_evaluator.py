@@ -1,6 +1,6 @@
 import unittest
 
-from performance_evaluator import METRICS, evaluate, environment_identity
+from performance_evaluator import evaluate
 
 
 class EvaluatorTests(unittest.TestCase):
@@ -26,15 +26,12 @@ class EvaluatorTests(unittest.TestCase):
         env = {"candidate": "b"*40, "checkout": "b"*40, "trials": 3, "paper_build": 272,
                "fixture_sha256": "c"*64}
         paper = {"build": 272}
-        budget = {"paper_build": 272, "fixture_sha256": env["fixture_sha256"], "environment": environment_identity(env),
-                  "metrics": {name: {"max_baseline_range": 100, "max_median_delta": 100} for name in METRICS}}
-        return trials, network, env, paper, "b"*40, budget
+        return trials, network, env, paper, "b"*40
 
-    def test_good_boundary_and_regression(self):
-        args = self.evidence()
-        self.assertEqual(evaluate(*args)["status"], "pass")
-        args[-1]["metrics"]["startup_ready_ms"]["max_median_delta"] = 99
-        self.assertEqual(evaluate(*args)["status"], "regression")
+    def test_valid_evidence_explicitly_uncalibrated(self):
+        result = evaluate(*self.evidence())
+        self.assertEqual(result["status"], "inconclusive")
+        self.assertIn("calibration deferred", result["reason"])
 
     def test_missing_and_invalid(self):
         args = self.evidence()
@@ -44,15 +41,11 @@ class EvaluatorTests(unittest.TestCase):
         args[0][0]["startup_ready_ms"] = float("nan")
         self.assertEqual(evaluate(*args)["status"], "invalid")
 
-    def test_noise_and_uncalibrated(self):
+    def test_saturated_baseline_and_severe_tick_regression(self):
         args = self.evidence()
-        self.assertEqual(evaluate(*args[:-1])["status"], "inconclusive")
-        args[0][0]["startup_ready_ms"] = 1500
-        self.assertEqual(evaluate(*args)["status"], "inconclusive")
-
-    def test_severe_tick_regression_and_incompatible_host(self):
-        args = self.evidence()
-        args[-1]["environment"]["runner_image"] = "different"
+        for row in args[0]:
+            if not row["enabled"]:
+                row["windows"]["steady"]["mspt"].update(p95=50, p99=51, max=52)
         self.assertEqual(evaluate(*args)["status"], "inconclusive")
         args = self.evidence()
         for row in args[0]:

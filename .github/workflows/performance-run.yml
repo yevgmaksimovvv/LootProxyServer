@@ -3,6 +3,11 @@ name: Performance runner
 on:
   workflow_call:
     inputs:
+      cache_write:
+        description: Permit the trusted main benchmark cache writer.
+        required: false
+        type: boolean
+        default: false
       cache_disabled:
         description: Bypass dependency caches for measured cold-cache runs.
         required: false
@@ -81,7 +86,7 @@ jobs:
         with:
           gradle-version: '9.7.1'
           cache-disabled: ${{ inputs.cache_disabled }}
-          cache-read-only: true
+          cache-read-only: ${{ !inputs.cache_write }}
           gradle-home-cache-excludes: |
             caches/build-cache-1
 

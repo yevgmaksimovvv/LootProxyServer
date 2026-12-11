@@ -1,5 +1,13 @@
 pluginManagement {
     repositories {
+        // The pinned Loom marker and implementation are published by Architectury.
+        exclusiveContent {
+            forRepository { maven { url = 'https://maven.architectury.dev/' } }
+            filter {
+                includeModule('dev.architectury.loom', 'dev.architectury.loom.gradle.plugin')
+                includeModule('dev.architectury', 'architectury-loom')
+            }
+        }
         gradlePluginPortal()
         maven { url = 'https://maven.fabricmc.net/' }
         maven { url = 'https://maven.architectury.dev/' }

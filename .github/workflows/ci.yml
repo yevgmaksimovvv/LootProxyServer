@@ -73,7 +73,7 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       cache_disabled: ${{ startsWith(github.head_ref, 'ci-cold/') }}
-      cache_write: ${{ github.ref == 'refs/heads/main' || startsWith(github.head_ref, 'ci-warm/') }}
+      cache_write: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'ci-warm-base/15' && startsWith(github.head_ref, 'ci-warm/')) }}
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
       artifact_name: LootProxyServer-build
 
@@ -91,7 +91,7 @@ jobs:
     uses: ./.github/workflows/integration.yml
     with:
       cache_disabled: ${{ startsWith(github.head_ref, 'ci-cold/') }}
-      cache_write: ${{ github.ref == 'refs/heads/main' || startsWith(github.head_ref, 'ci-warm/') }}
+      cache_write: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'ci-warm-base/15' && startsWith(github.head_ref, 'ci-warm/')) }}
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
       artifact_name: ${{ needs.build.outputs.artifact_name }}
       runtime_artifact_name: LootProxyServer-runtime
@@ -103,7 +103,7 @@ jobs:
     uses: ./.github/workflows/integration.yml
     with:
       cache_disabled: ${{ startsWith(github.head_ref, 'ci-cold/') }}
-      cache_write: ${{ startsWith(github.head_ref, 'ci-warm/') }}
+      cache_write: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'ci-warm-base/15' && startsWith(github.head_ref, 'ci-warm/')) }}
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
       artifact_name: ${{ needs.build.outputs.artifact_name }}
       runtime_artifact_name: LootProxyServer-runtime
@@ -114,6 +114,7 @@ jobs:
     if: needs.changes.outputs.performance_required == 'true'
     uses: ./.github/workflows/performance-run.yml
     with:
+      cache_write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       cache_disabled: ${{ startsWith(github.head_ref, 'ci-cold/') }}
       candidate_sha: ${{ needs.changes.outputs.candidate_sha }}
       artifact_name: ${{ needs.build.outputs.artifact_name }}

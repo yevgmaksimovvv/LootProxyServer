@@ -27,5 +27,16 @@
       "digest": "3edb3239ece519c6de657d14faa17838afbe37f85cfe1d9b505f5519257794d929d18e54071e993efff26ac68ed98a6b05037db73f2c0d3da8f018733c3ebb6d",
       "license_source": "https://github.com/mezz/MezzConfig/blob/37d19968817180d639ab514a765aa5a1176ebe5d/LICENSE"
     }
+  },
+  "build": {
+    "upstream_revision": "c8818b43eb006f68c342e40096ff1efa3e120fd9",
+    "java": 25,
+    "gradle": "9.7.1",
+    "ali": "2.7.0",
+    "aci": "1.7.0",
+    "fabric_loader": "0.19.5",
+    "fabric_api": "0.168.0+26.3",
+    "loom": "1.17.493",
+    "jei_api": "31.12.0.65"
   }
 }

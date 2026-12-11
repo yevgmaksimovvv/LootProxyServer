@@ -62,6 +62,11 @@ def git(*args: str) -> bytes:
     return subprocess.check_output(["git", *args])
 
 
+def executable_markdown(content: str) -> list[str]:
+    """Conservatively treat changed code spans/fenced blocks and raw tags as full scope."""
+    return re.findall(r"(?ms)^[ ]{0,3}(?:```|~~~).*?^[ ]{0,3}(?:```|~~~)[^\n]*|`[^`\n]+`|<[^>]+>", content)
+
+
 def determine(event: str, candidate: str, head: str, base: str) -> dict:
     if not re.fullmatch(r"[0-9a-f]{40}", candidate) or git("rev-parse", "HEAD").decode().strip() != candidate:
         raise RuntimeError("Candidate checkout does not match expected SHA")
@@ -73,6 +78,14 @@ def determine(event: str, candidate: str, head: str, base: str) -> dict:
             raise RuntimeError(f"Expected merge result of base {base} and head {head}, got {parents}")
         scope, perf, paths = classify(git("diff", "--raw", "-z", "--no-abbrev", "--find-renames",
                                            "--find-copies", base + "..." + head))
+        if scope == "docs":
+            ancestor = git("merge-base", base, head).decode().strip()
+            for path in paths:
+                before = git("show", ancestor + ":" + path).decode("utf-8")
+                after = git("show", head + ":" + path).decode("utf-8")
+                if executable_markdown(before) != executable_markdown(after):
+                    scope, perf = "full", True
+                    break
     elif event == "push":
         scope, perf, paths = "full", True, []
         head, base = candidate, ""

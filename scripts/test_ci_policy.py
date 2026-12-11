@@ -31,9 +31,9 @@ class ScopeTests(unittest.TestCase):
         sha, base, head = "a"*40, "b"*40, "c"*40
         with patch("ci_policy.git", side_effect=[sha.encode()]):
             self.assertEqual(determine("push", sha, "", "")["scope"], "full")
-        with patch("ci_policy.git", side_effect=[sha.encode(), f"{base} {head}".encode(), entry("README.md")]) as git:
+        with patch("ci_policy.git", side_effect=[sha.encode(), f"{base} {head}".encode(), entry("README.md"), base.encode(), b"# Old", b"# New"]) as git:
             self.assertEqual(determine("pull_request", sha, head, base)["scope"], "docs")
-            self.assertEqual(git.call_args.args[-1], base + "..." + head)
+            self.assertEqual(git.call_args_list[2].args[-1], base + "..." + head)
         with patch("ci_policy.git", side_effect=[sha.encode(), head.encode()]):
             with self.assertRaises(RuntimeError):
                 determine("pull_request", sha, head, base)

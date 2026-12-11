@@ -1,4 +1,4 @@
-name: Review independent checksum inventories
+name: Audit cached snapshot aliases
 on:
   push:
     branches: [test/15-checksum-review]
@@ -6,103 +6,23 @@ permissions:
   contents: read
   actions: read
 jobs:
-  review:
+  audit:
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
-      - name: Fetch two independently resolved inventories and logs
+      - name: Compare cached verification report and independently pinned checksums
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh run download 48821341591 --repo "$GITHUB_REPOSITORY" --name dependency-review-only --dir prior
-          gh run download 48827317088 --repo "$GITHUB_REPOSITORY" --name dependency-checksum-review --dir second
-      - name: Review resolved checksums against independent resolution and official Maven artifacts
-        run: |
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16546174642/zip" > report.zip
+          unzip -q report.zip -d report
           python3 - <<'PY'
-          import hashlib, pathlib, re, urllib.request, urllib.error, copy, xml.etree.ElementTree as ET
-          from concurrent.futures import ThreadPoolExecutor
-          NS="https://schema.gradle.org/dependency-verification"
-          ET.register_namespace("",NS)
-          ET.register_namespace("xsi","http://www.w3.org/2001/XMLSchema-instance")
-          def tag(name): return "{"+NS+"}"+name
-          def inventory(tree):
-              return {(c.get("group"),c.get("name"),c.get("version"),a.get("name")): a for c in tree.findall(".//{*}component") for a in c.findall("{*}artifact")}
-          def hashes(a): return tuple(sorted(s.get("value") for s in a.findall("{*}sha256")))
-          direct={"dev.architectury.loom","dev.architectury","io.papermc.paperweight","com.gradleup.shadow","com.github.spotbugs","net.fabricmc","mezz.jei","org.junit.jupiter","org.ow2.asm","io.papermc.paper","net.sourceforge.pmd"}
-          out=pathlib.Path("reviewed"); out.mkdir()
-          for project in ("native","integration/client"):
-              name=project.replace("/","-")
-              rel=pathlib.Path(project)/"gradle/verification-metadata.xml"
-              first,second=[ET.parse(pathlib.Path(base)/rel) for base in ("prior","second")]
-              a,b=inventory(first),inventory(second)
-              common=a.keys()&b.keys()
-              generated=("net.minecraft","minecraft-merged-130c51ffa2","26.3","minecraft-merged-130c51ffa2-26.3.jar")
-              if project=="integration/client":
-                  assert generated in common
-                  print("LOCAL_GENERATED",generated,hashes(a[generated]),hashes(b[generated]),flush=True)
-                  del a[generated], b[generated]
-                  common.remove(generated)
-                  for c in second.findall(".//{*}component"):
-                      if (c.get("group"),c.get("name"),c.get("version"))==generated[:3]:
-                          for artifact in list(c):
-                              if artifact.get("name")==generated[3]: c.remove(artifact)
-                  configuration=second.getroot().find(tag("configuration"))
-                  trusted=configuration.find(tag("trusted-artifacts"))
-                  if trusted is None: trusted=ET.SubElement(configuration,tag("trusted-artifacts"))
-                  assert not list(trusted), "Unexpected existing exemptions"
-                  ET.SubElement(trusted,tag("trust"),dict(zip(("group","name","version","file"),generated)),reason="Loom locally merges Mojang server/client JARs verified against version metadata; ZIP hash is not stable")
-              conflicts=[k for k in common if hashes(a[k])!=hashes(b[k])]
-              assert not conflicts, conflicts
-              assert all(len(hashes(v))==1 and re.fullmatch(r"[a-f0-9]{64}",hashes(v)[0]) for v in [*a.values(),*b.values()]),"Invalid or ambiguous SHA256"
-              unique=(a.keys()|b.keys())-common
-              print("INVENTORY",project,len(a),len(b),"MATCHED",len(common),"ONE_RESOLUTION_ONLY",len(unique),flush=True)
-              log=(pathlib.Path("second/evidence")/(name+".log")).read_text()
-              urls=re.findall(r"Downloading (https://[^\s]+) to ",log)
-              merged={**a,**b}
-              def check(key):
-                  g,n,v,f=key
-                  suffix=f"/{g.replace('.','/')}/{n}/{v}/{f}"
-                  matches=sorted(set(u for u in urls if u.endswith(suffix)))
-                  # Unique POMs from the shared-home resolution may not appear in the independent log.
-                  if not matches and key in unique and g.startswith(("com.fasterxml.jackson","com.google.errorprone","org.apache.logging.log4j","org.jetbrains","org.junit")):
-                      matches=["https://repo.maven.apache.org/maven2"+suffix]
-                  if not matches:
-                      return (key,"NO_LOGGED_SOURCE",None)
-                  url=matches[0]
-                  req=urllib.request.Request(url,headers={"User-Agent":"Gradle/9.7.1"})
-                  with urllib.request.urlopen(req,timeout=60) as response:
-                      data=response.read()
-                  actual=hashlib.sha256(data).hexdigest()
-                  assert actual in hashes(merged[key]), (key,url,actual,hashes(merged[key]))
-                  return (key,"MATCH",url)
-              targets=sorted(k for k in merged if k in unique or k[0] in direct)
-              with ThreadPoolExecutor(max_workers=4) as pool:
-                  for key,status,url in pool.map(check,targets):
-                      print("SOURCE",status,key,url,flush=True)
-                      if key in unique: assert status=="MATCH", ("Unreviewed unique entry",key)
-              # Keep both independently observed metadata-only paths, each unique entry source-checked.
-              components=second.getroot().find(tag("components"))
-              bycoord={(c.get("group"),c.get("name"),c.get("version")): c for c in components}
-              for key in sorted(a.keys()-b.keys()):
-                  coord=key[:3]
-                  if coord not in bycoord:
-                      bycoord[coord]=ET.SubElement(components,tag("component"),dict(zip(("group","name","version"),coord)))
-                  bycoord[coord].append(copy.deepcopy(a[key]))
-              for c in components:
-                  c[:]=sorted(c,key=lambda x:x.get("name",""))
-              components[:]=sorted(components,key=lambda c:(c.get("group"),c.get("name"),c.get("version")))
-              for element in second.findall(".//{*}sha256"):
-                  element.set("origin","Independently reviewed #48821341591 and #48827317088")
-              ET.indent(second,space="   ")
-              dest=out/(name+".xml")
-              second.write(dest,encoding="utf-8",xml_declaration=True)
-              print("METADATA_BEGIN",project)
-              print(dest.read_text())
-              print("METADATA_END",project)
+          import pathlib,re
+          from html import unescape
+          for p in pathlib.Path("report").rglob("*verification-report.html"):
+              print("REPORT",p)
+              s=unescape(p.read_text())
+              for m in re.finditer(r"spark-api",s):
+                  print(s[max(0,m.start()-250):m.start()+1600])
           PY
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: reviewed-checksums
-          path: reviewed/

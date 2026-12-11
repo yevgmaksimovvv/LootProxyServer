@@ -38,7 +38,7 @@ Use the generated paired-trial report for measured variability and the network J
 
 The mandatory benchmark evaluator consumes trials.json, network.json, environment.json and paper-build.json. It validates exact candidate/checkout, Paper build, six counterbalanced trials, finite measurements and nonempty distributions, real server requests, decoded entries, same snapshot hash/size and actual two-client overlap. The overlap count must be exactly two integer queue entries. Each request wave must identify the expected real clients, mapping the `perf-<username>` project names to the server's login names. Every request is matched to the corresponding recorded send attempt and must occur within its send/completion interval. Transfer duration is recomputed from integer millisecond timestamps and must equal the reported duration; missing or inconsistent data fail closed. Missing or invalid evidence, an exhausted first upstream 30-second request window, or an enabled median p95 MSPT of at least 50ms when baseline is within its tick budget fail the job. A saturated baseline is explicitly inconclusive.
 
-Valid evidence without an operational regression is explicitly uncalibrated (inconclusive), not a calibrated performance pass. Historical paired-budget calibration/enforcement, including reviewed budget files and environment/noise policy, belongs to [#16](https://github.com/yevgmaksimovvv/LootProxyServer/issues/16), not the CI reliability acceptance in #15. All paired measurements and operational checks remain required.
+Valid evidence without a historical budget is explicitly uncalibrated (inconclusive), not a calibrated performance pass. The required gate now applies the versioned historical budget below as part of #16. All paired measurements and operational checks remain required.
 
 The [reference audit](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48821341591/job/150110699474) confirmed identical fixture digest, JDK, upstream and JVM flags, but different Intel and AMD runner CPU models. The two comparable AMD runs measured median paired startup overhead of 2707/2839ms, reload 1281/1338ms, p95 MSPT delta 0.034/0.044ms and timeout margin 29.278/29.340s. These are references, not reviewed regression budgets. Do not compare historical timings across incompatible CPU/image identities or silently change the reference.
 
@@ -111,12 +111,12 @@ Both use four logical CPUs on AMD EPYC 7763, the same runner image
 20261129.15.1, pinned upstream, fixture, Paper 272 and JDK/Gradle versions.
 Intel run 48806426010 is excluded because its older evidence schema fails
 current validation; one cannot infer an Intel budget from AMD results.
-The raw six pairs are retained, not just averages.
+The raw paired series are retained, not just averages. The subsequent archive review adds three successful AMD EPYC 7763 series (48832085051, 48840027743, 48846643745) and two Intel Xeon 6975P-C series (48823285228, 48842637320).
 
 For each metric, the maximum historical individual enabled-minus-baseline
 delta (floored at zero) plus maximum observed within-run baseline range is
 the conservative median-delta allowance. Twice the maximum baseline range
-is the noise ceiling. Two reference runs are a small sample, not a confidence
+is the noise ceiling. The reference series are a small sample, not a confidence
 interval; do not broaden identity matching or change limits to make a run
 pass. Missing or unmatched identity is uncalibrated, excessive baseline
 noise is noisy, malformed evidence is invalid, and operational or calibrated
@@ -125,9 +125,7 @@ use `--budget` and `--require-calibrated`: only calibrated PASS is
 acceptable. A new runner image, CPU class or runtime requires reviewed
 reference evidence before claiming historical comparability.
 
-The expanded capacity results, two complete comparable matrix runs and
-the final scheduler decision remain outstanding. No production scheduler
-change is included.
+The current gate is strict: unmatched identity and noisy measurements fail. Two complete comparable calibrated matrix runs are still required. No production scheduler change is included.
 
 
 #### First complete capacity matrix
@@ -173,12 +171,39 @@ callback cannot return success; synchronous log I/O itself is not
 preemptible. A second full matrix and matched timing evidence remain
 required.
 
-Historical calibration now also incorporates pre-#16 successful archived
-paired series 48832085051, 48840027743 and 48846643745 (AMD EPYC 7763),
-plus 48823285228 and 48842637320 (Intel Xeon 6975P-C). These archives
-contain the same fixture, Paper, pinned upstream, Java and Gradle versions;
-the separate exact CPU profiles use visible RAM rounded to the nearest
-GiB to tolerate minor boot-time accounting differences. These are five
-AMD and two Intel reference runs in total, not pooled across CPU models.
-A CPU model with only one valid reference is deliberately uncalibrated.
-No threshold is fitted to the current #16 matrix.
+Separate exact CPU profiles use visible RAM rounded to the nearest GiB to tolerate minor boot-time accounting differences. The budget includes five AMD EPYC 7763 and two Intel Xeon 6975P-C references. Two additional pre-#16 successful AMD EPYC 9V74 runs, [48117641729](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48117641729) and [48142631739](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48142631739), are separately audited: their older Paper metadata records `id: 272` instead of `build: 272`, with the exact current pinned SHA-256 and server JAR name; runner image 20261129.15.1 is confirmed by the job logs. Raw six-trial, finite-distribution, queue-overlap, candidate/checkout, request timestamp, size, hash and first-attempt evidence was revalidated against the same operational conditions. The legacy schema is accepted only as historical reference evidence after this audit; the live evaluator still requires its current schema. No current-candidate data are used to set limits; the existing Intel thresholds are unchanged.
+
+#### Second capacity matrix and calibrated gate
+
+[Run 48863991399](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48863991399)
+(candidate `2a7204a79fae23f365c1a68199786586ef27b944`) completed all
+four real-client scenarios and both integration scenarios. All observed
+requests again completed on the first attempt with matching hashes.
+
+| Real clients | Ordinary max explicit s | Expanded max explicit s | Max initial observation s (either fixture) |
+|---:|---:|---:|---:|
+| 1 | 0.098 | 0.399 | 1.856 |
+| 2 | 0.100 | 0.700 | 2.497 |
+| 5 | 0.375 | 1.611 | 6.718 |
+| 10 | 0.638 | 3.359 | 14.861 |
+
+The ten-client ordinary p95 MSPT was 29.798 ms in this observation,
+versus 13,616.124 ms in the first matrix; tick-end sampling includes
+ticks that may have started before the measured request window. Do not
+attribute the first stall to the queue without isolated evidence.
+The expanded ten-client queue witnessed ten active entries in both runs.
+
+The paired harness completed in approximately 331.4 s on Intel Xeon
+6975P-C (preparation 26.606 s, launch wave 15.609 s, JEI wave 16.480 s).
+The calibrated gate returned **noisy**, not PASS: within-run baseline
+p95 MSPT range 0.146152 ms exceeded its historical 0.122586 ms ceiling,
+with no measured median-delta regression. The aggregate and required
+fast gate failed. The reference limit was not raised. This is a second
+complete capacity observation, not a second successful full workflow.
+
+Controlled wall-clock A/B evidence is collected separately in temporary
+draft [PR #31](https://github.com/yevgmaksimovvv/LootProxyServer/pull/31), comparing the exact
+instrumented baseline script and the updated harness on the same runner
+with identical verified runtime/build artifacts and counterbalanced
+execution order. The audit branch is not intended for merge. No controlled
+end-to-end improvement is claimed until both comparisons complete.

@@ -18,7 +18,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "performance-results"
 WORK = ROOT / "performance-work"
 from integration_fixture import prepare_fixture, reset_owned_directory, signal_file
-from client_runtime import prepare_client
+from client_runtime import BENCHMARK_USERNAME, benchmark_command, load_benchmark_runtime, prepare_client
+from benchmark_wave import WaveFailure, wait_wave
 from performance_evidence import PhaseEvidence, directory_bytes
 
 JAVA_FLAGS = ["-Xms1g", "-Xmx3g", "-Dlootproxy.benchmark=true", "-Ddisable.watchdog=true"]
@@ -198,13 +199,10 @@ def prepare_world():
     return directory
 
 
-def client_project(name):
-    # Independent game directories, Gradle project caches, and unique offline usernames.
+def prepare_benchmark_project():
     source = ROOT / "integration/client"
-    target = ROOT / "integration" / ("perf-" + name)
-    if not re.fullmatch(r"[A-Za-z0-9]+", name):
-        raise RuntimeError(f"Invalid performance client name: {name}")
-    with journal.phase("client-project-copy", client=name) as record:
+    target = ROOT / "integration/perf-runtime"
+    with journal.phase("shared-project-copy") as record:
         reset_owned_directory(target, ROOT)
         for entry in ("src", "build.gradle", "settings.gradle", "gradle.lockfile", "gradle"):
             path = source / entry
@@ -212,11 +210,25 @@ def client_project(name):
                 shutil.copytree(path, target / entry)
             else:
                 shutil.copy2(path, target / entry)
+        record["logical_bytes"] = directory_bytes(target)
+    with journal.phase("client-gradle-prepare", client="shared", attempt_timeout_seconds=240) as record:
+        prepare_client(target, BENCHMARK_USERNAME, no_daemon=True, benchmark=True)
+        runtime = load_benchmark_runtime(target / "build/benchmark-launch.json")
+        record["prepared_logical_bytes"] = directory_bytes(target)
+        record["classpath_entries"] = len(runtime["classpath"])
+        record["main_class"] = runtime["main_class"]
+    return runtime
+
+
+def client_project(name):
+    # The prepared code and assets are shared read-only; each JVM owns its game directory.
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,16}", name):
+        raise RuntimeError(f"Invalid performance client name: {name}")
+    target = ROOT / "integration" / ("perf-" + name)
+    with journal.phase("client-game-copy", client=name) as record:
+        reset_owned_directory(target, ROOT)
         shutil.copytree(fixture.client, target / "run")
         record["logical_bytes"] = directory_bytes(target)
-    with journal.phase("client-gradle-prepare", client=name, attempt_timeout_seconds=240) as record:
-        prepare_client(target, name, no_daemon=True)
-        record["prepared_logical_bytes"] = directory_bytes(target)
     return target
 
 
@@ -228,10 +240,12 @@ def client_start(project, name):
     if drivers:
         env["VK_DRIVER_FILES"] = str(drivers[0])
     log = OUT / (name + ".log")
-    with journal.phase("client-launch-to-driver", client=name, deadline_seconds=240):
+    env.update(launch_runtime["environment"])
+    game_dir = project / "run"
+    with journal.phase("client-launch-to-driver", client=name, deadline_seconds=240, launcher="java"):
+        command = benchmark_command(launch_runtime, name, game_dir)
         proc = launch(["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 +extension GLX +render -noreset",
-                       "gradle", "-p", str(project), "runClient", "-PbenchmarkUsername=" + name,
-                       "--offline", "--dependency-verification", "strict", "--no-daemon", "--console=plain"], ROOT, log, env)
+                       *command], game_dir, log, env)
         await_log(proc, log, r"SMOKE: initialized explicit client driver", 240)
     with journal.phase("client-initial-jei", client=name, deadline_seconds=180):
         signal_file(project / "run/lootproxy-phase.txt", "initial")
@@ -248,19 +262,32 @@ def transfers(clients, label, server_log):
     server_offset = server_log.stat().st_size
     for _, _, project in clients:
         signal_file(project / "run/performance-request.txt", str(start))
-    measurements = []
-    for (proc, log, project), offset in zip(clients, offsets):
-        with journal.phase("client-transfer", wave=label, client=project.name, deadline_seconds=110) as record:
-            match = await_log(proc, log, COMPLETE, 110, offset)
+    with journal.phase("transfer-wait", wave=label, deadline_seconds=110) as record:
+        record["completed"] = {}
+
+        def observed(name, match, data):
             a, b, attempts, size, digest, entries = match.groups()
-            sends = re.findall(r"PERF SEND (\d+) (\d+)", log.read_bytes()[offset:].decode(errors="replace"))
-            measurement = {"client": project.name, "first_send_ms": int(sends[0][0]),
-                           "last_send_ms": int(a), "complete_ms": int(b),
-                           "attempts": int(attempts), "bytes": int(size), "sha256": digest,
-                           "decoded_loot_entries": int(entries), "sends": sends,
-                           "completion_seconds": (int(b) - int(sends[0][0])) / 1000}
-            measurements.append(measurement)
-            record["measurement"] = measurement
+            sends = re.findall(r"PERF SEND (\d+) (\d+)", data)
+            if not sends:
+                raise RuntimeError(f"Missing original send evidence for {name}")
+            record["completed"][name] = {
+                "client": name, "first_send_ms": int(sends[0][0]),
+                "last_send_ms": int(a), "complete_ms": int(b),
+                "attempts": int(attempts), "bytes": int(size), "sha256": digest,
+                "decoded_loot_entries": int(entries), "sends": sends,
+                "completion_seconds": (int(b) - int(sends[0][0])) / 1000}
+            journal.flush()
+
+        waits = [(project.name, proc, log, offset)
+                 for (proc, log, project), offset in zip(clients, offsets)]
+        try:
+            # One deadline includes the scheduled 2.5s start delay, three
+            # original 30s attempts, and diagnostic/decoding margin.
+            wait_wave(waits, COMPLETE, 110, on_complete=observed)
+        except WaveFailure as error:
+            record["unfinished"] = error.unfinished
+            raise
+        measurements = [record["completed"][project.name] for _, _, project in clients]
     requests = re.findall(r"PERF REQUEST (\S+) (\d+)", server_log.read_bytes()[server_offset:].decode(errors="replace"))
     if len(set(m["sha256"] for m in measurements)) != 1:
         raise RuntimeError("Clients received different snapshots")
@@ -413,13 +440,14 @@ def report():
 
 
 def main():
-    global paper, fixture, client_projects, journal
+    global paper, fixture, client_projects, journal, launch_runtime
     reset_owned_directory(OUT, ROOT)
     journal = PhaseEvidence(OUT / "phases.json")
     try:
         with journal.phase("fixture-setup"):
             reset_owned_directory(WORK, ROOT)
             fixture = prepare_fixture(ROOT, WORK / "fixture/server", WORK / "fixture/client")
+        launch_runtime = prepare_benchmark_project()
         client_projects = {name: client_project(name) for name in ("PerfAlpha", "PerfBeta")}
         with journal.phase("paper-runtime"):
             paper = acquire_paper()
@@ -439,7 +467,7 @@ def main():
             "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
             "runner_image": os.environ.get("ImageVersion", "local"),
             "runner_arch": os.environ.get("RUNNER_ARCH", "local"),
-            "java_flags": JAVA_FLAGS, "client_heap": "512m/2g", "extra_tables": EXTRA_TABLES,
+            "java_flags": JAVA_FLAGS, "client_heap": "512m/2g", "client_launch_mode": "prepared-java", "extra_tables": EXTRA_TABLES,
             "fixture_sha256": digest, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
             "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
             "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",

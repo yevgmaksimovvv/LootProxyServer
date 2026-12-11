@@ -174,17 +174,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--candidate-sha", required=True)
+    parser.add_argument("--budget", type=Path)
+    parser.add_argument("--require-calibrated", action="store_true")
     args = parser.parse_args()
     try:
         data = [json.loads((args.results / name).read_text(encoding="utf-8"))
                 for name in ("trials.json", "network.json", "environment.json", "paper-build.json")]
         result = evaluate(*data, args.candidate_sha)
+        if args.budget:
+            from performance_budget import apply_budget
+            result = apply_budget(result, data[2], json.loads(args.budget.read_text(encoding="utf-8")))
+        elif args.require_calibrated:
+            result = {"status": "invalid", "reason": "Required historical budget missing"}
     except (OSError, ValueError) as error:
         result = {"status": "invalid", "reason": str(error)}
     encoded = json.dumps(result, indent=2, allow_nan=False)
     print(encoded)
     (args.results / "evaluation.json").write_text(encoded + "\n", encoding="utf-8")
-    if result["status"] in {"invalid", "regression"}:
+    if (result["status"] in {"invalid", "regression"}
+            or args.require_calibrated and result["status"] != "pass"):
         raise SystemExit(1)
 
 

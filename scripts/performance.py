@@ -1,4 +1,5 @@
 """Isolated paired Paper benchmark. Run after the ordinary smoke test on Linux CI."""
+import argparse
 import hashlib
 import json
 import math
@@ -18,7 +19,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "performance-results"
 WORK = ROOT / "performance-work"
 from integration_fixture import prepare_fixture, reset_owned_directory, signal_file
-from client_runtime import prepare_client
+from client_runtime import BENCHMARK_USERNAME, benchmark_command, load_benchmark_runtime, prepare_client
+from benchmark_wave import WaveFailure, wait_wave, stop_groups
+from concurrency_evaluator import evaluate_concurrency
+from performance_evidence import PhaseEvidence, directory_bytes
 
 JAVA_FLAGS = ["-Xms1g", "-Xmx3g", "-Dlootproxy.benchmark=true", "-Ddisable.watchdog=true"]
 TRIALS = 3
@@ -37,7 +41,10 @@ def now():
 
 
 def save(name, value):
-    (OUT / name).write_text(json.dumps(value, indent=2) + "\n")
+    path = OUT / name
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
 
 
 def output(cmd):
@@ -59,10 +66,14 @@ def extra_fixture():
                    for item in rng.sample(items, len(items))]
         table = {"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": entries}]}
         (directory / ("perf_" + suffix + ".json")).write_text(json.dumps(table))
+    return fixture_digest(fixture.pack)
+
+
+def fixture_digest(pack):
     digest = hashlib.sha256()
-    for path in sorted(fixture.pack.rglob("*")):
+    for path in sorted(pack.rglob("*")):
         if path.is_file():
-            digest.update(str(path.relative_to(fixture.pack)).encode())
+            digest.update(str(path.relative_to(pack)).encode())
             digest.update(path.read_bytes())
     return digest.hexdigest()
 
@@ -75,19 +86,16 @@ def launch(cmd, cwd, log, env=None):
     return process
 
 
-def await_log(process, log, pattern, seconds=120, offset=0):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        data = log.read_bytes()[offset:].decode(errors="replace")
-        if "SMOKE FIXTURE FAILURE" in data or "disconnected before assertions passed" in data:
-            raise RuntimeError(f"Fixture failed: {log}\n{data[-5000:]}")
-        match = re.search(pattern, data)
-        if match:
-            return match
-        if process.poll() is not None:
-            raise RuntimeError(f"Process exited {process.returncode}: {log}\n{data[-5000:]}")
-        time.sleep(0.1)
-    raise RuntimeError(f"Missing {pattern} in {log}\n{data[-5000:]}")
+def await_log(process, log, pattern, seconds=120, offset=0, *, deadline=None):
+    with journal.phase("wait-log", log=log.name, pattern=pattern, deadline_seconds=seconds) as record:
+        try:
+            match = wait_wave([(log.name, process, log, offset)], pattern, seconds,
+                              deadline=deadline)[log.name]
+        except WaveFailure as error:
+            record["unfinished"] = error.unfinished
+            raise
+        record["match"] = list(match.groups())
+        return match
 
 
 def stop(process, server=False):
@@ -183,25 +191,40 @@ def prepare_world():
     return directory
 
 
-def client_project(name):
-    # Independent game directories, Gradle project caches, and unique offline usernames.
+def prepare_benchmark_project():
     source = ROOT / "integration/client"
-    target = ROOT / "integration" / ("perf-" + name)
-    if not re.fullmatch(r"[A-Za-z0-9]+", name):
+    target = ROOT / "integration/perf-runtime"
+    with journal.phase("shared-project-copy") as record:
+        reset_owned_directory(target, ROOT)
+        for entry in ("src", "build.gradle", "settings.gradle", "gradle.lockfile", "gradle"):
+            path = source / entry
+            if path.is_dir():
+                shutil.copytree(path, target / entry)
+            else:
+                shutil.copy2(path, target / entry)
+        record["logical_bytes"] = directory_bytes(target)
+    with journal.phase("client-gradle-prepare", client="shared", attempt_timeout_seconds=240) as record:
+        prepare_client(target, BENCHMARK_USERNAME, no_daemon=True, benchmark=True)
+        runtime = load_benchmark_runtime(target / "build/benchmark-launch.json")
+        record["prepared_logical_bytes"] = directory_bytes(target)
+        record["classpath_entries"] = len(runtime["classpath"])
+        record["main_class"] = runtime["main_class"]
+    return runtime
+
+
+def client_project(name):
+    # The prepared code and assets are shared read-only; each JVM owns its game directory.
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,16}", name):
         raise RuntimeError(f"Invalid performance client name: {name}")
-    reset_owned_directory(target, ROOT)
-    for entry in ("src", "build.gradle", "settings.gradle", "gradle.lockfile", "gradle"):
-        path = source / entry
-        if path.is_dir():
-            shutil.copytree(path, target / entry)
-        else:
-            shutil.copy2(path, target / entry)
-    shutil.copytree(fixture.client, target / "run")
-    prepare_client(target, name, no_daemon=True)
+    target = ROOT / "integration" / ("perf-" + name)
+    with journal.phase("client-game-copy", client=name) as record:
+        reset_owned_directory(target, ROOT)
+        shutil.copytree(fixture.client, target / "run")
+        record["logical_bytes"] = directory_bytes(target)
     return target
 
 
-def client_start(project, name):
+def launch_client(project, name, screen="1280x720x24"):
     env = os.environ.copy()
     env.update(SDL_VIDEO_DRIVER="x11", SDL_VIDEO_FORCE_EGL="1", LIBGL_ALWAYS_SOFTWARE="1",
                GALLIUM_DRIVER="llvmpipe", ALSOFT_DRIVERS="null")
@@ -209,34 +232,95 @@ def client_start(project, name):
     if drivers:
         env["VK_DRIVER_FILES"] = str(drivers[0])
     log = OUT / (name + ".log")
-    proc = launch(["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 +extension GLX +render -noreset",
-                   "gradle", "-p", str(project), "runClient", "-PbenchmarkUsername=" + name,
-                   "--offline", "--dependency-verification", "strict", "--no-daemon", "--console=plain"], ROOT, log, env)
-    await_log(proc, log, r"SMOKE: initialized explicit client driver", 240)
-    signal_file(project / "run/lootproxy-phase.txt", "initial")
-    await_log(proc, log, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180)
+    env.update(launch_runtime["environment"])
+    game_dir = project / "run"
+    command = benchmark_command(launch_runtime, name, game_dir)
+    proc = launch(["xvfb-run", "-a", "-s", f"-screen 0 {screen} +extension GLX +render -noreset",
+                   *command], game_dir, log, env)
     return proc, log, project
 
 
-def transfers(clients, label, server_log):
-    # All clients are already logged in and verified through JEI. Synchronize an additional
-    # original ALI request after the server's 10-second cooldown has expired.
-    time.sleep(12)
+def client_start_wave(clients, projects):
+    # No client is launched during the paired startup, steady or reload measurements.
+    with journal.phase("client-launch-wave", clients=len(projects), deadline_seconds=240) as record:
+        started = time.monotonic()
+        deadline = started + 240
+        record["completed"] = {}
+        launches = {}
+        for name, project in projects.items():
+            launches[project.name] = time.monotonic()
+            clients.append(launch_client(project, name))
+        def observed(name, match, data):
+            record["completed"][name] = {"elapsed_seconds": time.monotonic()-launches[name]}
+            journal.flush()
+        waits = [(project.name, proc, log, 0) for proc, log, project in clients]
+        try:
+            wait_wave(waits, r"SMOKE: initialized explicit client driver", 240,
+                      deadline=deadline, on_complete=observed)
+        except WaveFailure as error:
+            record["unfinished"] = error.unfinished
+            raise
+    with journal.phase("client-initial-wave", clients=len(clients), deadline_seconds=180) as record:
+        started = time.monotonic()
+        offsets = [log.stat().st_size for _, log, _ in clients]
+        record["completed"] = {}
+        for _, _, project in clients:
+            signal_file(project / "run/lootproxy-phase.txt", "initial")
+        def observed(name, match, data):
+            record["completed"][name] = {"elapsed_seconds": time.monotonic()-started}
+            journal.flush()
+        waits = [(project.name, proc, log, offset)
+                 for (proc, log, project), offset in zip(clients, offsets)]
+        try:
+            wait_wave(waits, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180,
+                      deadline=started+180, on_complete=observed)
+        except WaveFailure as error:
+            record["unfinished"] = error.unfinished
+            raise
+    return {project.name: time.monotonic() for _, _, project in clients}
+
+
+def transfers(clients, label, server_log, ready_since):
+    # Completion was observed after server request acceptance. Retain the conservative
+    # 12-second cooldown allowance, but credit elapsed idle time instead of sleeping twice.
+    with journal.phase("transfer-cooldown", wave=label) as record:
+        remaining = max(0, max(ready_since[project.name] for _, _, project in clients)
+                        + 12 - time.monotonic())
+        record["remaining_seconds"] = remaining
+        time.sleep(remaining)
+    deadline = time.monotonic() + 110
     start = now() + 2500
     offsets = [log.stat().st_size for _, log, _ in clients]
     server_offset = server_log.stat().st_size
     for _, _, project in clients:
         signal_file(project / "run/performance-request.txt", str(start))
-    measurements = []
-    for (proc, log, project), offset in zip(clients, offsets):
-        match = await_log(proc, log, COMPLETE, 110, offset)
-        a, b, attempts, size, digest, entries = match.groups()
-        sends = re.findall(r"PERF SEND (\d+) (\d+)", log.read_bytes()[offset:].decode(errors="replace"))
-        measurements.append({"client": project.name, "first_send_ms": int(sends[0][0]),
-                             "last_send_ms": int(a), "complete_ms": int(b),
-                             "attempts": int(attempts), "bytes": int(size), "sha256": digest,
-                             "decoded_loot_entries": int(entries), "sends": sends,
-                             "completion_seconds": (int(b) - int(sends[0][0])) / 1000})
+    with journal.phase("transfer-wait", wave=label, deadline_seconds=110) as record:
+        record["completed"] = {}
+
+        def observed(name, match, data):
+            a, b, attempts, size, digest, entries = match.groups()
+            sends = re.findall(r"PERF SEND (\d+) (\d+)", data)
+            if not sends:
+                raise RuntimeError(f"Missing original send evidence for {name}")
+            record["completed"][name] = {
+                "client": name, "first_send_ms": int(sends[0][0]),
+                "last_send_ms": int(a), "complete_ms": int(b),
+                "attempts": int(attempts), "bytes": int(size), "sha256": digest,
+                "decoded_loot_entries": int(entries), "sends": sends,
+                "completion_seconds": (int(b) - int(sends[0][0])) / 1000}
+            journal.flush()
+            ready_since[name] = time.monotonic()
+
+        waits = [(project.name, proc, log, offset)
+                 for (proc, log, project), offset in zip(clients, offsets)]
+        try:
+            # One deadline includes the scheduled 2.5s start delay, three
+            # original 30s attempts, and diagnostic/decoding margin.
+            wait_wave(waits, COMPLETE, 110, on_complete=observed, deadline=deadline)
+        except WaveFailure as error:
+            record["unfinished"] = error.unfinished
+            raise
+        measurements = [record["completed"][project.name] for _, _, project in clients]
     requests = re.findall(r"PERF REQUEST (\S+) (\d+)", server_log.read_bytes()[server_offset:].decode(errors="replace"))
     if len(set(m["sha256"] for m in measurements)) != 1:
         raise RuntimeError("Clients received different snapshots")
@@ -261,16 +345,21 @@ def run_trial(template, label, enabled, with_clients=False):
     clients = []
     phases = {}
     try:
-        startup, version, snapshot, ready = wait_ready(proc, log, enabled)
-        time.sleep(5)
-        phases["steady"] = (now(), now() + STEADY_SECONDS * 1000)
-        time.sleep(STEADY_SECONDS)
-        offset = log.stat().st_size
-        reload_start = now()
-        signal_file(directory / "lootproxy-command.txt", "reload")
-        reload_event = int(await_log(proc, log, r"PERF RELOAD (\d+)", 120, offset)[1])
-        reloaded = list(map(int, await_log(proc, log, SNAPSHOT, 120, offset).groups())) if enabled else None
-        reload_ready = int(await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 120, offset)[1]) if enabled else None
+        with journal.phase("paper-startup", trial=label, enabled=enabled) as record:
+            startup, version, snapshot, ready = wait_ready(proc, log, enabled)
+            record["snapshot_bytes_chunks_ms"] = snapshot
+        with journal.phase("steady", trial=label):
+            time.sleep(5)
+            phases["steady"] = (now(), now() + STEADY_SECONDS * 1000)
+            time.sleep(STEADY_SECONDS)
+        with journal.phase("reload", trial=label, enabled=enabled) as record:
+            offset = log.stat().st_size
+            reload_start = now()
+            signal_file(directory / "lootproxy-command.txt", "reload")
+            reload_event = int(await_log(proc, log, r"PERF RELOAD (\d+)", 120, offset)[1])
+            reloaded = list(map(int, await_log(proc, log, SNAPSHOT, 120, offset).groups())) if enabled else None
+            reload_ready = int(await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 120, offset)[1]) if enabled else None
+            record["snapshot_bytes_chunks_ms"] = reloaded
         time.sleep(3)
         # Explicit GC after the timed windows, identical for both configurations.
         gc_log = subprocess.check_output(["jcmd", str(proc.pid), "GC.run"], text=True, timeout=30)
@@ -280,23 +369,22 @@ def run_trial(template, label, enabled, with_clients=False):
         time.sleep(2)
         gc_end = now()
         if with_clients:
-            for name in ("PerfAlpha", "PerfBeta"):
-                clients.append(client_start(client_projects[name], name))
+            ready_since = client_start_wave(clients, client_projects)
             phases["two_client_idle"] = (now(), now() + STEADY_SECONDS * 1000)
             time.sleep(STEADY_SECONDS)
-            phases["single_transfer"] = transfers(clients[:1], "single", log)
-            phases["two_transfers"] = transfers(clients, "overlap", log)
+            with journal.phase("transfer-wave", wave="single", clients=1):
+                phases["single_transfer"] = transfers(clients[:1], "single", log, ready_since)
+            with journal.phase("transfer-wave", wave="overlap", clients=2):
+                phases["two_transfers"] = transfers(clients, "overlap", log, ready_since)
             time.sleep(2)
-        for client, _, _ in clients:
-            stop(client)
-        clients.clear()
-        stop(proc, server=True)
+        with journal.phase("trial-cleanup", trial=label):
+            stop_groups([(project.name, client) for client, _, project in clients])
+            clients.clear()
+            stop(proc, server=True)
     finally:
         event.set()
         monitor.join(timeout=3)
-        for client, _, _ in clients:
-            if client.poll() is None:
-                stop(client)
+        stop_groups([(project.name, client) for client, _, project in clients])
         ticks_path = directory / "performance-ticks.tsv"
         if ticks_path.exists():
             shutil.copy2(ticks_path, OUT / (label + "-ticks.tsv"))
@@ -380,48 +468,216 @@ def report():
 
 
 
-def main():
-    global paper, fixture, client_projects
+def initial_sync(clients, phase, server_log):
+    deadline = time.monotonic() + 180
+    offsets = [log.stat().st_size for _, log, _ in clients]
+    server_offset = server_log.stat().st_size
+    for _, _, project in clients:
+        signal_file(project / "run/lootproxy-phase.txt", phase)
+    escaped = re.escape(phase)
+    pattern = (rf"(?s)PERF INITIAL DATA {escaped} (\d+) (\d+) ([0-9a-f]{{64}}).*?"
+               rf"PERF INITIAL READY {escaped} (\d+).*?NATIVE SMOKE PASS: ALI JEI parity fixtures \[{escaped}\]")
+    with journal.phase("initial-wave", wave=phase, deadline_seconds=180) as record:
+        record["completed"] = {}
+
+        def observed(name, match, data):
+            if "Finished receiving data" not in data:
+                raise RuntimeError(f"No original ALI receive evidence for {name}")
+            timestamp, size, digest, ready = match.groups()
+            record["completed"][name] = {
+                "client": name, "bytes": int(size), "sha256": digest,
+                "data_observed_ms": int(timestamp), "jei_ready_ms": int(ready),
+                "upstream_attempts": len(re.findall(r"Data not ready\. Requesting data from server \(Attempt \d+/3\)", data)),
+                "upstream_timeouts": data.count("Timeout while waiting for server data")}
+            journal.flush()
+
+        waits = [(project.name.removeprefix("perf-"), proc, log, offset)
+                 for (proc, log, project), offset in zip(clients, offsets)]
+        try:
+            wait_wave(waits, pattern, 180, on_complete=observed, deadline=deadline)
+        except WaveFailure as error:
+            record["unfinished"] = error.unfinished
+            raise
+        measurements = list(record["completed"].values())
+    requests = re.findall(r"PERF REQUEST (\S+) (\d+)", server_log.read_bytes()[server_offset:].decode(errors="replace"))
+    return {"clients": measurements, "server_requests": requests}
+
+
+def disconnect_wave(proc, server_log, clients, phase):
+    waits = [(project.name, client, log, log.stat().st_size) for client, log, project in clients]
+    server_offset = server_log.stat().st_size
+    deadline = time.monotonic() + 60
+    signal_file(fixture.server / "lootproxy-command.txt", f"perf-disconnect:{len(clients)}")
+    await_log(proc, server_log, rf"PERF DISCONNECTED {len(clients)}\b", 60, server_offset, deadline=deadline)
+    wait_wave(waits, rf"SMOKE: disconnected after assertions \[{re.escape(phase)}\]",
+              60, deadline=deadline)
+
+
+def measure_vanilla():
+    directory = WORK / "vanilla"
+    reset_owned_directory(directory, ROOT)
+    shutil.copytree(fixture.server, directory, dirs_exist_ok=True)
+    shutil.rmtree(directory / fixture.pack.relative_to(fixture.server))
+    properties = directory / "server.properties"
+    properties.write_text(properties.read_text().replace("initial-enabled-packs=vanilla,file/lootproxy-smoke",
+                                                        "initial-enabled-packs=vanilla"))
+    proc, log, _ = start_server(directory, "vanilla", True)
     try:
-        reset_owned_directory(OUT, ROOT)
-        reset_owned_directory(WORK, ROOT)
-        fixture = prepare_fixture(ROOT, WORK / "fixture/server", WORK / "fixture/client")
-        client_projects = {name: client_project(name) for name in ("PerfAlpha", "PerfBeta")}
-        paper = acquire_paper()
+        _, _, snapshot, _ = wait_ready(proc, log, True)
+        return snapshot
+    finally:
+        stop(proc, server=True)
+
+
+def run_concurrency(count, candidate):
+    # Separate runner per count, never mixed with the paired overhead trials.
+    # Preserve real clients but reduce rendering load on the four-core runner.
+    launch_runtime["jvm_args"] = [arg for arg in launch_runtime["jvm_args"]
+                                 if not arg.startswith(("-Xms", "-Xmx"))] + ["-Xms384m", "-Xmx1g"]
+    shutil.copy2(fixture.fixture_jar, fixture.plugins)
+    evidence = {"candidate": candidate, "count": count, "status": "incomplete",
+                "vanilla": None, "fixtures": {}}
+    save("concurrency.json", evidence)
+    if count == 1:
+        with journal.phase("vanilla-snapshot"):
+            evidence["vanilla"] = measure_vanilla()
+            save("concurrency.json", evidence)
+    proc, log, _ = start_server(fixture.server, "concurrency", True)
+    event = threading.Event()
+    rss_path = OUT / "concurrency-rss.tsv"
+    monitor = threading.Thread(target=monitor_rss, args=(proc, rss_path, event), daemon=True)
+    monitor.start()
+    clients = []
+    bounds = {}
+    try:
+        _, _, snapshot, _ = wait_ready(proc, log, True)
+        with journal.phase("client-launch-wave", clients=count, deadline_seconds=240):
+            deadline = time.monotonic() + 240
+            for index in range(1, count + 1):
+                name = f"Perf{index:02d}"
+                project = client_project(name)
+                options = project / "run/options.txt"
+                options.write_text(options.read_text().replace("maxFps:30", "maxFps:10")
+                                   .replace("renderDistance:3", "renderDistance:2")
+                                   .replace("simulationDistance:5", "simulationDistance:2"))
+                clients.append(launch_client(project, name, "640x480x24"))
+            waits = [(project.name, client, client_log, 0) for client, client_log, project in clients]
+            wait_wave(waits, r"SMOKE: initialized explicit client driver", 240, deadline=deadline)
+        for mode in ("ordinary", "expanded"):
+            if mode == "expanded":
+                with journal.phase("expanded-fixture", extra_tables=EXTRA_TABLES):
+                    extra_fixture()
+                    offset = log.stat().st_size
+                    signal_file(fixture.server / "lootproxy-command.txt", "reload")
+                    await_log(proc, log, r"PERF RELOAD (\d+)", 120, offset)
+                    snapshot = list(map(int, await_log(proc, log, SNAPSHOT, 120, offset).groups()))
+                    await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 120, offset)
+            phase = f"perf-{mode}-{count}"
+            row = {"fixture_sha256": fixture_digest(fixture.pack), "snapshot": snapshot}
+            evidence["fixtures"][mode] = row
+            save("concurrency.json", evidence)
+            start = now()
+            row["initial"] = initial_sync(clients, phase, log)
+            ready_since = {project.name: time.monotonic() for _, _, project in clients}
+            bounds[(mode, "initial")] = (start, max(c["jei_ready_ms"] for c in row["initial"]["clients"]))
+            save("concurrency.json", evidence)
+            with journal.phase("transfer-wave", wave=mode, clients=count):
+                bounds[(mode, "explicit")] = transfers(clients, mode, log, ready_since)
+            row["explicit"] = network[mode]
+            save("concurrency.json", evidence)
+            with journal.phase("disconnect-wave", wave=phase, clients=count):
+                disconnect_wave(proc, log, clients, phase)
+        stop_groups([(project.name, client) for client, _, project in clients])
+        clients.clear()
+        stop(proc, server=True)
+    finally:
+        event.set()
+        monitor.join(timeout=3)
+        stop_groups([(project.name, client) for client, _, project in clients])
+        if proc.poll() is None:
+            stop(proc, server=True)
+        ticks_path = fixture.server / "performance-ticks.tsv"
+        if ticks_path.exists():
+            shutil.copy2(ticks_path, OUT / "concurrency-ticks.tsv")
+    ticks = read_ticks(OUT / "concurrency-ticks.tsv")
+    rss = [list(map(int, line.split("\t"))) for line in rss_path.read_text().splitlines()]
+    evidence["peak_heap_bytes"] = max(r[3] for r in ticks)
+    evidence["peak_rss_kib"] = max(r[2] for r in rss)
+    for mode, row in evidence["fixtures"].items():
+        # Include 200ms either side to capture RSS samples even for very short transfers.
+        row["windows"] = {wave: window(ticks, rss, bounds[(mode, wave)][0]-200,
+                                       bounds[(mode, wave)][1]+200)
+                          for wave in ("initial", "explicit")}
+        row["window_bounds_ms"] = {wave: list(bounds[(mode, wave)]) for wave in ("initial", "explicit")}
+    evidence["status"] = "complete"
+    save("concurrency.json", evidence)
+    print(json.dumps(evidence), flush=True)
+
+
+def main():
+    global paper, fixture, client_projects, journal, launch_runtime
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--concurrency", type=int, choices=(1, 2, 5, 10))
+    args = parser.parse_args()
+    reset_owned_directory(OUT, ROOT)
+    journal = PhaseEvidence(OUT / "phases.json")
+    try:
+        with journal.phase("fixture-setup"):
+            reset_owned_directory(WORK, ROOT)
+            fixture = prepare_fixture(ROOT, WORK / "fixture/server", WORK / "fixture/client")
+        launch_runtime = prepare_benchmark_project()
+        client_projects = ({name: client_project(name) for name in ("PerfAlpha", "PerfBeta")}
+                           if args.concurrency is None else {})
+        with journal.phase("paper-runtime"):
+            paper = acquire_paper()
         pin = load_pin()
         save("paper-build.json", {"minecraft": pin["minecraft"], "build": pin["build"],
                                  "downloads": {"server:default": {"url": pin["url"],
                                                                    "checksums": {"sha256": pin["sha256"]}}}})
-        digest = extra_fixture()
+        if args.concurrency is None:
+            with journal.phase("expanded-fixture", extra_tables=EXTRA_TABLES) as record:
+                digest = extra_fixture()
+                record["fixture_sha256"] = digest
+        else:
+            digest = fixture_digest(fixture.pack)
         manifest_path = ROOT / "ci-artifact/manifest.json"
         build_manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
-        save("environment.json", {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or build_manifest.get("candidate_sha") or output(["git", "rev-parse", "HEAD"]).strip(),
+        environment = {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or build_manifest.get("candidate_sha") or output(["git", "rev-parse", "HEAD"]).strip(),
             "checkout": output(["git", "rev-parse", "HEAD"]).strip(),
             "upstream": build_manifest.get("upstream_revision") or output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
             "java": output(["java", "-version"]), "gradle": output(["gradle", "--version"]),
             "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
             "runner_image": os.environ.get("ImageVersion", "local"),
             "runner_arch": os.environ.get("RUNNER_ARCH", "local"),
-            "java_flags": JAVA_FLAGS, "client_heap": "512m/2g", "extra_tables": EXTRA_TABLES,
+            "java_flags": JAVA_FLAGS, "client_heap": "384m/1g" if args.concurrency else "512m/2g", "concurrency": args.concurrency, "client_launch_mode": "prepared-java", "extra_tables": EXTRA_TABLES,
             "fixture_sha256": digest, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
             "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
             "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",
-            "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2})
-        template = prepare_world()
+            "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2}
+        save("environment.json", environment)
+        print("BENCHMARK ENVIRONMENT " + json.dumps(environment), flush=True)
+        if args.concurrency:
+            run_concurrency(args.concurrency, environment["candidate"])
+            return
+        with journal.phase("world-warmup"):
+            template = prepare_world()
         for i in range(TRIALS):
             # Counterbalance order to reduce systematic warm-cache bias.
             for enabled in ([False, True] if i % 2 == 0 else [True, False]):
-                run_trial(template, f"pair-{i+1}-{'enabled' if enabled else 'baseline'}",
-                          enabled, with_clients=(i == TRIALS - 1 and enabled))
-        report()
+                label = f"pair-{i+1}-{'enabled' if enabled else 'baseline'}"
+                with journal.phase("trial", trial=label, enabled=enabled):
+                    run_trial(template, label, enabled, with_clients=(i == TRIALS - 1 and enabled))
+        with journal.phase("report"):
+            report()
     finally:
-        for child in reversed(children):
-            if child.poll() is None:
-                try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                child.wait(timeout=10)
+        with journal.phase("final-cleanup"):
+            for child in reversed(children):
+                if child.poll() is None:
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    child.wait(timeout=10)
         # Retain owned client directories for failure diagnostics. The next run
         # validates their ownership before replacing them.
 

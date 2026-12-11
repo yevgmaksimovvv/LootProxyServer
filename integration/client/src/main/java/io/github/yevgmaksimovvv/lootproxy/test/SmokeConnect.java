@@ -20,6 +20,7 @@ public final class SmokeConnect implements ClientModInitializer {
     private String phase = "";
     private boolean joined, passed;
     private int ticks;
+    private long previousGeneration;
     private final PerformanceClient performance = new PerformanceClient();
 
     @Override public void onInitializeClient() {
@@ -46,6 +47,8 @@ public final class SmokeConnect implements ClientModInitializer {
                 if (!requested.isEmpty() && !phase.equals(requested)) {
                     phase = requested;
                     passed = false;
+                    previousGeneration = JeiProbe.generation();
+                    performance.reset(phase);
                     String address = "127.0.0.1:25577";
                     LOG.info("SMOKE: explicitly connecting to {} [{}]", address, phase);
                     ConnectScreen.startConnecting(screen, client, ServerAddress.parseString(address),
@@ -59,8 +62,12 @@ public final class SmokeConnect implements ClientModInitializer {
                         passed = true;
                         LOG.info("NATIVE SMOKE PASS: ALI unavailable [{}]", phase);
                     }
-                } else if (JeiProbe.verify("reload".equals(phase) || "recovery".equals(phase))) {
+                } else if ((!phase.startsWith("perf-") || (performance.observeInitial()
+                        && JeiProbe.generation() > previousGeneration))
+                        && JeiProbe.verify("reload".equals(phase) || "recovery".equals(phase))) {
                     passed = true;
+                    if (phase.startsWith("perf-"))
+                        LOG.info("PERF INITIAL READY {} {}", phase, System.currentTimeMillis());
                     LOG.info("NATIVE SMOKE PASS: ALI JEI parity fixtures [{}]", phase);
                 }
             }

@@ -1,0 +1,898 @@
+{
+  "schema": 1,
+  "policy": "max historical individual paired delta plus maximum baseline range; noisy if current baseline range exceeds twice the historical maximum",
+  "audit_run": 48821341591,
+  "profiles": [
+    {
+      "identity": {
+        "cpu_model": "AMD EPYC 7763 64-Core Processor",
+        "cpu_count": 4,
+        "architecture": "x86_64",
+        "runner_image": "20261129.15.1",
+        "java_version": "Temurin-25.0.5.1+2",
+        "gradle_version": "9.7.1",
+        "upstream": "c8818b43eb006f68c342e40096ff1efa3e120fd9",
+        "fixture_sha256": "c5b3c0786d0c3a58c4041dd8c7ec8700e05dcce4278b243abcb32fccedc19b69",
+        "paper_build": 272,
+        "java_flags": [
+          "-Xms1g",
+          "-Xmx3g",
+          "-Dlootproxy.benchmark=true",
+          "-Ddisable.watchdog=true"
+        ],
+        "steady_seconds": 15,
+        "extra_tables": 1536,
+        "trials": 3,
+        "ram_gib_rounded": 16
+      },
+      "references": [
+        {
+          "run_id": 48815312666,
+          "candidate": "601ee1f7103f121d1880ffc8d4419fbf4c50b24c",
+          "metrics": {
+            "peak_rss_kib": {
+              "baseline": [
+                1455984,
+                1458520,
+                1463732
+              ],
+              "enabled": [
+                1507308,
+                1467900,
+                1621104
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                272327920,
+                272250320,
+                271979768
+              ],
+              "enabled": [
+                278115800,
+                277685008,
+                277393536
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1455980,
+                1458520,
+                1463732
+              ],
+              "enabled": [
+                1507248,
+                1467736,
+                1483408
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                1400,
+                1121,
+                1487
+              ],
+              "enabled": [
+                2681,
+                3045,
+                2488
+              ]
+            },
+            "startup_ready_ms": {
+              "baseline": [
+                11908,
+                12332,
+                12240
+              ],
+              "enabled": [
+                15859,
+                15039,
+                14605
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.705308,
+                0.555197,
+                0.545409
+              ],
+              "enabled": [
+                0.647861,
+                0.634114,
+                0.579323
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20,
+                -20,
+                -20
+              ],
+              "enabled": [
+                -20.00133342222815,
+                -20,
+                -20
+              ]
+            }
+          }
+        },
+        {
+          "run_id": 48817339723,
+          "candidate": "720ffeef5ff6cd341df249eb0a4c9fd26d6bc516",
+          "metrics": {
+            "peak_rss_kib": {
+              "baseline": [
+                1453692,
+                1444384,
+                1479092
+              ],
+              "enabled": [
+                1463072,
+                1477460,
+                1578664
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                272615704,
+                273013336,
+                272705048
+              ],
+              "enabled": [
+                277137848,
+                277420480,
+                277359216
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1453684,
+                1444384,
+                1479092
+              ],
+              "enabled": [
+                1463012,
+                1477396,
+                1475416
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                1269,
+                1341,
+                1451
+              ],
+              "enabled": [
+                2448,
+                2961,
+                2789
+              ]
+            },
+            "startup_ready_ms": {
+              "baseline": [
+                12126,
+                11752,
+                11991
+              ],
+              "enabled": [
+                14944,
+                14759,
+                14830
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.461176,
+                0.465543,
+                0.500409
+              ],
+              "enabled": [
+                0.505097,
+                0.539893,
+                0.523321
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20.001337882132585,
+                -20,
+                -20.001337882132585
+              ],
+              "enabled": [
+                -20,
+                -20.001337882132585,
+                -20.001337882132585
+              ]
+            }
+          }
+        },
+        {
+          "run_id": 48832085051,
+          "candidate": "3d51a38edf05a22e04b35445d354840ec5a34bcc",
+          "metrics": {
+            "startup_ready_ms": {
+              "baseline": [
+                11958,
+                12043,
+                12002
+              ],
+              "enabled": [
+                14946,
+                15462,
+                14948
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                1540,
+                1251,
+                1365
+              ],
+              "enabled": [
+                2550,
+                2629,
+                2768
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.805786,
+                0.622624,
+                0.666196
+              ],
+              "enabled": [
+                0.76976,
+                0.695619,
+                0.601254
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20.001337882132585,
+                -20,
+                -20
+              ],
+              "enabled": [
+                -20.001337882132585,
+                -20.001337882132585,
+                -20
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                272436872,
+                273316864,
+                272511192
+              ],
+              "enabled": [
+                277833472,
+                277867112,
+                277996392
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1459840,
+                1460572,
+                1433988
+              ],
+              "enabled": [
+                1479196,
+                1464472,
+                1474028
+              ]
+            },
+            "peak_rss_kib": {
+              "baseline": [
+                1459844,
+                1460736,
+                1529504
+              ],
+              "enabled": [
+                1479268,
+                1464532,
+                1598000
+              ]
+            }
+          }
+        },
+        {
+          "run_id": 48840027743,
+          "candidate": "b6282ad404f305aea59128188393701de36c36a6",
+          "metrics": {
+            "startup_ready_ms": {
+              "baseline": [
+                12139,
+                12077,
+                12314
+              ],
+              "enabled": [
+                15467,
+                15414,
+                15280
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                1446,
+                1326,
+                1310
+              ],
+              "enabled": [
+                2570,
+                2493,
+                2478
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.819662,
+                0.796409,
+                0.767255
+              ],
+              "enabled": [
+                0.756214,
+                0.762175,
+                0.739883
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20.001337882132585,
+                -20,
+                -20
+              ],
+              "enabled": [
+                -20,
+                -20,
+                -20
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                273426440,
+                272547288,
+                272561440
+              ],
+              "enabled": [
+                278029624,
+                277489248,
+                277036504
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1464512,
+                1459004,
+                1452608
+              ],
+              "enabled": [
+                1472928,
+                1488376,
+                1486552
+              ]
+            },
+            "peak_rss_kib": {
+              "baseline": [
+                1464528,
+                1459004,
+                1452616
+              ],
+              "enabled": [
+                1472944,
+                1488400,
+                1581328
+              ]
+            }
+          }
+        },
+        {
+          "run_id": 48846643745,
+          "candidate": "831376a25f93c1d14427ff4d66ea88afaec111f1",
+          "metrics": {
+            "startup_ready_ms": {
+              "baseline": [
+                12105,
+                13603,
+                12591
+              ],
+              "enabled": [
+                16475,
+                16313,
+                16103
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                1371,
+                1603,
+                1634
+              ],
+              "enabled": [
+                2407,
+                2548,
+                2924
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.849467,
+                0.864446,
+                0.785097
+              ],
+              "enabled": [
+                0.830432,
+                0.864876,
+                0.827125
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20,
+                -20.001337882132585,
+                -20
+              ],
+              "enabled": [
+                -20,
+                -20.001337882132585,
+                -20.001337882132585
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                272871048,
+                272183968,
+                272331304
+              ],
+              "enabled": [
+                277253152,
+                277364168,
+                277384920
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1447928,
+                1457468,
+                1448648
+              ],
+              "enabled": [
+                1478276,
+                1480660,
+                1496176
+              ]
+            },
+            "peak_rss_kib": {
+              "baseline": [
+                1447940,
+                1457468,
+                1448648
+              ],
+              "enabled": [
+                1478296,
+                1480728,
+                1643180
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "identity": {
+        "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+        "cpu_count": 4,
+        "architecture": "x86_64",
+        "runner_image": "20261129.15.1",
+        "java_version": "Temurin-25.0.5.1+2",
+        "gradle_version": "9.7.1",
+        "upstream": "c8818b43eb006f68c342e40096ff1efa3e120fd9",
+        "fixture_sha256": "c5b3c0786d0c3a58c4041dd8c7ec8700e05dcce4278b243abcb32fccedc19b69",
+        "paper_build": 272,
+        "java_flags": [
+          "-Xms1g",
+          "-Xmx3g",
+          "-Dlootproxy.benchmark=true",
+          "-Ddisable.watchdog=true"
+        ],
+        "steady_seconds": 15,
+        "extra_tables": 1536,
+        "trials": 3,
+        "ram_gib_rounded": 15
+      },
+      "references": [
+        {
+          "run_id": 48823285228,
+          "candidate": "4df022b89ed94f2626a594dff74668743cae3a93",
+          "metrics": {
+            "startup_ready_ms": {
+              "baseline": [
+                8565,
+                8075,
+                8443
+              ],
+              "enabled": [
+                10437,
+                10769,
+                10391
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                827,
+                969,
+                1003
+              ],
+              "enabled": [
+                1640,
+                1885,
+                1556
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.727334,
+                0.735836,
+                0.701392
+              ],
+              "enabled": [
+                0.822249,
+                0.776901,
+                0.697721
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20,
+                -20,
+                -20
+              ],
+              "enabled": [
+                -20.001337882132585,
+                -20,
+                -20.001337882132585
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                273655296,
+                272623392,
+                272127928
+              ],
+              "enabled": [
+                277225784,
+                277426472,
+                277488816
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1444544,
+                1444440,
+                1448728
+              ],
+              "enabled": [
+                1468312,
+                1464664,
+                1479220
+              ]
+            },
+            "peak_rss_kib": {
+              "baseline": [
+                1444552,
+                1444448,
+                1448740
+              ],
+              "enabled": [
+                1651896,
+                1464760,
+                1596684
+              ]
+            }
+          }
+        },
+        {
+          "run_id": 48842637320,
+          "candidate": "75c4b7928b4584aa3987cd512e749553912014c5",
+          "metrics": {
+            "startup_ready_ms": {
+              "baseline": [
+                8559,
+                8593,
+                8468
+              ],
+              "enabled": [
+                10912,
+                10425,
+                10606
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                913,
+                969,
+                984
+              ],
+              "enabled": [
+                1759,
+                1801,
+                1586
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.776281,
+                0.755755,
+                0.714988
+              ],
+              "enabled": [
+                0.804654,
+                0.7685,
+                0.813864
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20.001337882132585,
+                -20,
+                -20.001337882132585
+              ],
+              "enabled": [
+                -20.001337882132585,
+                -20,
+                -20
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                271906352,
+                272400560,
+                273183272
+              ],
+              "enabled": [
+                277447584,
+                277396632,
+                277251768
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1441228,
+                1447796,
+                1441828
+              ],
+              "enabled": [
+                1470244,
+                1456876,
+                1475568
+              ]
+            },
+            "peak_rss_kib": {
+              "baseline": [
+                1441236,
+                1536512,
+                1529176
+              ],
+              "enabled": [
+                1470936,
+                1456876,
+                1655216
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "identity": {
+        "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+        "cpu_count": 4,
+        "architecture": "x86_64",
+        "runner_image": "20261129.15.1",
+        "java_version": "Temurin-25.0.5.1+2",
+        "gradle_version": "9.7.1",
+        "upstream": "c8818b43eb006f68c342e40096ff1efa3e120fd9",
+        "fixture_sha256": "c5b3c0786d0c3a58c4041dd8c7ec8700e05dcce4278b243abcb32fccedc19b69",
+        "paper_build": 272,
+        "java_flags": [
+          "-Xms1g",
+          "-Xmx3g",
+          "-Dlootproxy.benchmark=true",
+          "-Ddisable.watchdog=true"
+        ],
+        "steady_seconds": 15,
+        "extra_tables": 1536,
+        "trials": 3,
+        "ram_gib_rounded": 16
+      },
+      "references": [
+        {
+          "run_id": 48117641729,
+          "candidate": "e7b2644eb792e587690c90aeaf482c038a0b1be1",
+          "runner_job_id": 147661230154,
+          "legacy_paper_id": 272,
+          "paper_sha256": "39b0e9c5ff7aaf095ae2e55f514036fb3e9ecacc9b980f6aff0fe858702d2d04",
+          "metrics": {
+            "startup_ready_ms": {
+              "baseline": [
+                9813,
+                9549,
+                9131
+              ],
+              "enabled": [
+                14632,
+                11779,
+                11418
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                1018,
+                1197,
+                1067
+              ],
+              "enabled": [
+                1806,
+                1744,
+                1739
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.627242,
+                0.690688,
+                0.71222
+              ],
+              "enabled": [
+                0.723928,
+                0.721574,
+                0.700724
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20,
+                -20,
+                -20
+              ],
+              "enabled": [
+                -20,
+                -20.001337882132585,
+                -20.001337882132585
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                273468880,
+                272122040,
+                271870512
+              ],
+              "enabled": [
+                277183488,
+                277398656,
+                277553472
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1445868,
+                1445952,
+                1443748
+              ],
+              "enabled": [
+                1460628,
+                1460056,
+                1459168
+              ]
+            },
+            "peak_rss_kib": {
+              "baseline": [
+                1445868,
+                1445952,
+                1443748
+              ],
+              "enabled": [
+                1460644,
+                1460060,
+                1594728
+              ]
+            }
+          }
+        },
+        {
+          "run_id": 48142631739,
+          "candidate": "dbe4fd0295055f202db24ba6fca61056d8df3e75",
+          "runner_job_id": 147749372640,
+          "legacy_paper_id": 272,
+          "paper_sha256": "39b0e9c5ff7aaf095ae2e55f514036fb3e9ecacc9b980f6aff0fe858702d2d04",
+          "metrics": {
+            "startup_ready_ms": {
+              "baseline": [
+                9008,
+                8742,
+                9246
+              ],
+              "enabled": [
+                12184,
+                11367,
+                10861
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                926,
+                1125,
+                975
+              ],
+              "enabled": [
+                1651,
+                1937,
+                2050
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.566964,
+                0.491631,
+                0.533915
+              ],
+              "enabled": [
+                0.595758,
+                0.545161,
+                0.513133
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20,
+                -20,
+                -20
+              ],
+              "enabled": [
+                -20,
+                -20,
+                -20.001337882132585
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                272224744,
+                273651448,
+                272217800
+              ],
+              "enabled": [
+                277681992,
+                277267016,
+                277284120
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1443908,
+                1467120,
+                1467320
+              ],
+              "enabled": [
+                1465236,
+                1477600,
+                1462752
+              ]
+            },
+            "peak_rss_kib": {
+              "baseline": [
+                1443912,
+                1467124,
+                1556436
+              ],
+              "enabled": [
+                1465236,
+                1477600,
+                1565556
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

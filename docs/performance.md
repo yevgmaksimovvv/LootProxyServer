@@ -8,7 +8,7 @@ gradle -p native build smokeFixtureJar
 python3 scripts/performance.py
 ```
 
-Fixture and client preparation run explicitly before the paired measurements; importing the harness has no side effects. The two real clients launch with prepared local Loom inputs in Gradle offline mode. Paper bootstrap remains a separate network dependency.
+Fixture and client preparation run explicitly before the paired measurements; importing the harness has no side effects. The paired benchmark prepares the pinned Loom launch graph once, then starts independent Java processes with unique usernames and game directories. No Gradle invocation is required for each client launch. Paper bootstrap remains a separate network dependency.
 
 The CI job uploads `performance-evidence` with the exact checkout SHA, software/runner metadata, paired trial measurements, tick and RSS samples, server and client logs, and a generated report. The regular integration and distribution tests remain required.
 
@@ -38,6 +38,172 @@ Use the generated paired-trial report for measured variability and the network J
 
 The mandatory benchmark evaluator consumes trials.json, network.json, environment.json and paper-build.json. It validates exact candidate/checkout, Paper build, six counterbalanced trials, finite measurements and nonempty distributions, real server requests, decoded entries, same snapshot hash/size and actual two-client overlap. The overlap count must be exactly two integer queue entries. Each request wave must identify the expected real clients, mapping the `perf-<username>` project names to the server's login names. Every request is matched to the corresponding recorded send attempt and must occur within its send/completion interval. Transfer duration is recomputed from integer millisecond timestamps and must equal the reported duration; missing or inconsistent data fail closed. Missing or invalid evidence, an exhausted first upstream 30-second request window, or an enabled median p95 MSPT of at least 50ms when baseline is within its tick budget fail the job. A saturated baseline is explicitly inconclusive.
 
-Valid evidence without an operational regression is explicitly uncalibrated (inconclusive), not a calibrated performance pass. Historical paired-budget calibration/enforcement, including reviewed budget files and environment/noise policy, belongs to [#16](https://github.com/yevgmaksimovvv/LootProxyServer/issues/16), not the CI reliability acceptance in #15. All paired measurements and operational checks remain required.
+Valid evidence without a historical budget is explicitly uncalibrated (inconclusive), not a calibrated performance pass. The required gate now applies the versioned historical budget below as part of #16. All paired measurements and operational checks remain required.
 
 The [reference audit](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48821341591/job/150110699474) confirmed identical fixture digest, JDK, upstream and JVM flags, but different Intel and AMD runner CPU models. The two comparable AMD runs measured median paired startup overhead of 2707/2839ms, reload 1281/1338ms, p95 MSPT delta 0.034/0.044ms and timeout margin 29.278/29.340s. These are references, not reviewed regression budgets. Do not compare historical timings across incompatible CPU/image identities or silently change the reference.
+
+## Harness timing baseline (#16)
+
+[Main CI run 48848760745](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48848760745/job/150209354170) completed the existing two-client benchmark at commit `e395650d367da40f9aae248961e865701999b316`. Harness time from the first fixture-preparation output to return was approximately 442 seconds (excludes earlier workflow setup); Gradle preparation took 29.943 and 11.684 seconds. The expanded fixture published 607,316 compressed bytes (25 chunks) on the final enabled trial; explicit single/overlapping transfers took 0.336/0.593/0.668 seconds, all on the first attempt. These are measurements of the existing fixture, not a 5/10-client capacity claim or a reviewed historical budget.
+
+The instrumented baseline adds `phases.json` to the existing evidence artifact. Each phase is written atomically on entry and completion, including nested log waits and failures. Timings use a monotonic clock; logical copied file sizes exclude filesystem allocation and shared Gradle cache usage. The baseline intentionally retains the current sequential launch and waiting behavior. A later optimization must preserve the paired trial methodology and real client checks; compare like-for-like workload and runner identities separately from expanded concurrency coverage.
+
+The candidate shared-runtime path exports the configured `runClient` Java launcher, JVM arguments, resolved classpath and program arguments from Loom after strict dependency verification. It shares prepared classpath/assets, not game state. Explicit transfer waves use one 110-second monotonic deadline (2.5 seconds scheduled start, three 30-second upstream attempts, decoding/diagnostics margin), and persist each observed completion before any stalled client can time out. The actual CI runs determine whether the candidate preserves parity and reduces preparation/launch cost; no measured improvement is claimed until comparable reports complete.
+
+
+### Issue #16: prepared runtime and capacity matrix (candidate)
+
+The direct Java launcher exports the pinned Loom task's actual executable,
+classpath, JVM arguments, program arguments, and explicit run environment
+once, after strict dependency verification. It substitutes only the benchmark
+username and game directory. All clients have independent writable game
+directories; the prepared runtime is shared. [Completed paired run 48857168813](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48857168813)
+verified the original clients and both functional integration scenarios.
+
+| Phase | Instrumented baseline | Prepared JVM |
+|---|---:|---:|
+| Gradle preparation | 40.646 s | 26.265 s |
+| Launch to driver, two clients | 37.723 s | 29.857 s |
+| Initial JEI, two clients | 24.159 s | 35.662 s |
+| Harness elapsed | 393.9 s | 417.3 s |
+
+Baseline: [48854874001](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48854874001).
+Preparation and launch improved in these observations, but total elapsed time
+did not. The prepared runtime is needed to avoid repeated Gradle work as
+concurrency grows. Prepared logical disk usage decreased from 175,031,263 bytes
+(two projects) to 96,164,032 bytes (shared project and two game directories);
+shared Gradle caches and filesystem allocation are excluded. The paired
+expanded payload was 607,316 bytes, 25 chunks; explicit requests took 0.347,
+0.601 and 0.688 s on the first attempt, with a 29.312 s minimum margin.
+These are fixture observations, not a population estimate of public servers.
+
+The matrix adds isolated 1/2/5/10-client jobs, each with ordinary and expanded
+datapacks, real JEI assertions, initial ALI completion observations and
+explicit original requests. Vanilla is measured separately in the 1-client
+job. The paired runner retains its original three sequential baseline/enabled
+trials and two-client expanded workload. Matrix clients use 384 MiB/1 GiB
+heap, 640×480 rendering, reduced render distance and frame limit to limit
+client-side load; timings from different runner classes are not paired
+comparisons. The data observation timestamp is a client tick observation,
+not the exact arrival of the last network packet. Initial readiness includes
+JEI registration; explicit duration uses the original send timestamp.
+For short windows RSS/tick sampling includes 200 ms on either side.
+
+One 240 s driver-launch deadline, one 180 s initial ALI/JEI deadline and one
+110 s explicit-request deadline apply to the entire wave. The latter covers
+the scheduled 2.5 s delay and three upstream 30 s attempts plus diagnostics;
+the first 30 s attempt remains the operational acceptance boundary. Group
+disconnect has one 60 s deadline. Group process termination sends TERM to
+all clients before waiting for up to 15 s, then KILL to survivors with a
+10 s deadline and fails the scenario on escalation. Partial phase/client
+evidence and logs are retained. The final matrix requires complete evidence
+for all counts and both fixtures, validates size/hash, requests and expanded
+queue overlap, and separates initial synchronization from explicit transfer.
+
+#### Historical paired budget
+
+The versioned [budget](performance-budget.json) is a developer-proposed
+calibration for independent review in PR #30. Its source is the [artifact
+audit](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48821341591/job/150110699474),
+which validates [48815312666](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48815312666)
+and [48817339723](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48817339723).
+Both use four logical CPUs on AMD EPYC 7763, the same runner image
+20261129.15.1, pinned upstream, fixture, Paper 272 and JDK/Gradle versions.
+Intel run 48806426010 is excluded because its older evidence schema fails
+current validation; one cannot infer an Intel budget from AMD results.
+The raw paired series are retained, not just averages. The subsequent archive review adds three successful AMD EPYC 7763 series (48832085051, 48840027743, 48846643745) and two Intel Xeon 6975P-C series (48823285228, 48842637320).
+
+For each metric, the maximum historical individual enabled-minus-baseline
+delta (floored at zero) plus maximum observed within-run baseline range is
+the conservative median-delta allowance. Twice the maximum baseline range
+is the noise ceiling. The reference series are a small sample, not a confidence
+interval; do not broaden identity matching or change limits to make a run
+pass. Missing or unmatched identity is uncalibrated, excessive baseline
+noise is noisy, malformed evidence is invalid, and operational or calibrated
+exceedance is a regression. The required paired gate and matrix aggregate
+use `--budget` and `--require-calibrated`: only calibrated PASS is
+acceptable. A new runner image, CPU class or runtime requires reviewed
+reference evidence before claiming historical comparability.
+
+The current gate is strict: unmatched identity and noisy measurements fail. Two complete comparable calibrated matrix runs are still required. No production scheduler change is included.
+
+
+#### First complete capacity matrix
+
+[Run 48859023185](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48859023185)
+passed all five benchmark jobs and aggregate operational checks (candidate
+`80ec15e4134ffae1bda1e845cd959a857792cb30`). This predates the strict
+deadline fix and calibrated gate. Measured vanilla snapshot: 55,721 bytes
+(3 chunks). Ordinary snapshots: 54,525–54,528 bytes (3 chunks); expanded:
+607,329–607,378 bytes (25 chunks). Hashes agree across clients within each
+published fixture, not necessarily across independent server starts.
+
+| Real clients | Ordinary max explicit s | Expanded max explicit s | Max initial observation s (either fixture) | Expanded max queue |
+|---:|---:|---:|---:|---:|
+| 1 | 0.100 | 0.400 | 0.800 | 1 |
+| 2 | 0.102 | 0.699 | 2.473 | 2 |
+| 5 | 0.327 | 1.606 | 8.857 | 5 |
+| 10 | 6.246 | 3.417 | 17.074 | 10 |
+
+All observed requests completed on the first attempt. Ten-client maximum
+observed initial delay leaves 12.926 s before the upstream 30 s boundary.
+The 10-client ordinary explicit window also recorded a p95 MSPT of
+13,616.124 ms, versus 17.321 ms in its expanded explicit window. This
+is a severe observed stall, not proof of sustained 20 TPS or a queue
+bottleneck. Client rendering and server execution share four logical CPUs;
+short-window TPS can exceed 20 due to tick catch-up and sampling. CPU models
+differ across scenarios (9V74, 6975P-C, 8573C); this is not a same-machine
+throughput curve. The measured 25-chunk expanded payload and first-attempt
+completion support retaining the current four-frame-per-tick shared queue
+provisionally, but do not establish a general public-server capacity SLA.
+The 16 MiB adversarial boundary remains a deterministic queue/protocol test.
+
+The earlier 393.9 s and 417.3 s paired benchmarks used different runner
+CPU models (Intel Xeon 6973P-C and AMD EPYC 7763 respectively). The
+preparation and launch measurements are observations, not controlled
+end-to-end speedup. The updated harness launches both real clients only
+after the timed paired server windows and polls driver readiness/JEI
+parity concurrently, with one absolute deadline per wave. It credits the
+already-observed 15 s two-client idle interval toward the conservative
+12 s cooldown allowance. No timed steady windows or network assertions
+are shortened. At or after expiry, even a matching log or late persistence
+callback cannot return success; synchronous log I/O itself is not
+preemptible. A second full matrix and matched timing evidence remain
+required.
+
+Separate exact CPU profiles use visible RAM rounded to the nearest GiB to tolerate minor boot-time accounting differences. The budget includes five AMD EPYC 7763 and two Intel Xeon 6975P-C references. Two additional pre-#16 successful AMD EPYC 9V74 runs, [48117641729](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48117641729) and [48142631739](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48142631739), are separately audited: their older Paper metadata records `id: 272` instead of `build: 272`, with the exact current pinned SHA-256 and server JAR name; runner image 20261129.15.1 is confirmed by the job logs. Raw six-trial, finite-distribution, queue-overlap, candidate/checkout, request timestamp, size, hash and first-attempt evidence was revalidated against the same operational conditions. The legacy schema is accepted only as historical reference evidence after this audit; the live evaluator still requires its current schema. No current-candidate data are used to set limits; the existing Intel thresholds are unchanged.
+
+#### Second capacity matrix and calibrated gate
+
+[Run 48863991399](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48863991399)
+(candidate `2a7204a79fae23f365c1a68199786586ef27b944`) completed all
+four real-client scenarios and both integration scenarios. All observed
+requests again completed on the first attempt with matching hashes.
+
+| Real clients | Ordinary max explicit s | Expanded max explicit s | Max initial observation s (either fixture) |
+|---:|---:|---:|---:|
+| 1 | 0.098 | 0.399 | 1.856 |
+| 2 | 0.100 | 0.700 | 2.497 |
+| 5 | 0.375 | 1.611 | 6.718 |
+| 10 | 0.638 | 3.359 | 14.861 |
+
+The ten-client ordinary p95 MSPT was 29.798 ms in this observation,
+versus 13,616.124 ms in the first matrix; tick-end sampling includes
+ticks that may have started before the measured request window. Do not
+attribute the first stall to the queue without isolated evidence.
+The expanded ten-client queue witnessed ten active entries in both runs.
+
+The paired harness completed in approximately 331.4 s on Intel Xeon
+6975P-C (preparation 26.606 s, launch wave 15.609 s, JEI wave 16.480 s).
+The calibrated gate returned **noisy**, not PASS: within-run baseline
+p95 MSPT range 0.146152 ms exceeded its historical 0.122586 ms ceiling,
+with no measured median-delta regression. The aggregate and required
+fast gate failed. The reference limit was not raised. This is a second
+complete capacity observation, not a second successful full workflow.
+
+Controlled wall-clock A/B evidence is collected separately in temporary
+draft [PR #31](https://github.com/yevgmaksimovvv/LootProxyServer/pull/31), comparing the exact
+instrumented baseline script and the updated harness on the same runner
+with identical verified runtime/build artifacts and counterbalanced
+execution order. The audit branch is not intended for merge. No controlled
+end-to-end improvement is claimed until both comparisons complete.

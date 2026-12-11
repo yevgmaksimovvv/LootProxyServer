@@ -29,7 +29,10 @@ import java.util.function.Predicate;
 
 @JeiPlugin
 public final class JeiProbe implements IModPlugin {
-    private static IJeiRuntime runtime;
+    private static volatile IJeiRuntime runtime;
+    private static final java.util.concurrent.atomic.AtomicLong GENERATION = new java.util.concurrent.atomic.AtomicLong();
+
+    static long generation() { return GENERATION.get(); }
     private static final IRecipeType<RecipeHolder<EntityLootType>> ENTITY = type("entity_loot");
     private static final IRecipeType<RecipeHolder<BlockLootType>> BLOCK = type("block_loot");
     private static final IRecipeType<RecipeHolder<GameplayLootType>> CHEST = type("chest_loot");
@@ -50,6 +53,7 @@ public final class JeiProbe implements IModPlugin {
     @Override
     public void onRuntimeAvailable(IJeiRuntime value) {
         runtime = value;
+        GENERATION.incrementAndGet();
     }
 
     @Override

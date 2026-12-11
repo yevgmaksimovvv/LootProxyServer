@@ -3,6 +3,11 @@ name: Performance runner
 on:
   workflow_call:
     inputs:
+      cache_disabled:
+        description: Bypass dependency caches for measured cold-cache runs.
+        required: false
+        type: boolean
+        default: false
       candidate_sha:
         description: Exact repository commit represented by the shared build artifact.
         required: true
@@ -70,12 +75,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.7.1'
+          cache-disabled: ${{ inputs.cache_disabled }}
           cache-read-only: true
           gradle-home-cache-excludes: |
             caches/build-cache-1
 
       - name: Setup headless graphics dependencies
         uses: ./.github/actions/setup-headless-graphics
+        with:
+          cache-disabled: ${{ inputs.cache_disabled }}
 
       - name: Run paired overhead and concurrency benchmark
         env:

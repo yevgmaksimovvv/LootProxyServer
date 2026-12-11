@@ -3,6 +3,11 @@ name: Build candidate
 on:
   workflow_call:
     inputs:
+      cache_disabled:
+        description: Bypass dependency caches for measured cold-cache runs.
+        required: false
+        type: boolean
+        default: false
       candidate_sha:
         description: Exact repository commit to build.
         required: true
@@ -35,6 +40,11 @@ jobs:
           ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
 
+      - name: Verify candidate checkout
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
       - uses: actions/checkout@v4
         with:
           repository: yanny7/AdvancedLootInfo
@@ -50,6 +60,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.7.1'
+          cache-disabled: ${{ inputs.cache_disabled }}
 
       - name: Build pinned ALI and ACI
         run: gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar --build-cache --stacktrace --console=plain

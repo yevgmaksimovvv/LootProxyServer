@@ -1,5 +1,9 @@
 name: Setup headless graphics dependencies
 description: Refresh Ubuntu package indexes and install the real Minecraft smoke-test graphics runtime.
+inputs:
+  cache-disabled:
+    description: Bypass the exact APT archive cache for a cold-cache measurement.
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -14,7 +18,7 @@ runs:
 
     - name: Cache exact APT package archives
       id: apt-cache
-      if: steps.plan.outputs.install_required == 'true'
+      if: steps.plan.outputs.install_required == 'true' && inputs.cache-disabled != 'true'
       uses: actions/cache@v4
       continue-on-error: true
       with:

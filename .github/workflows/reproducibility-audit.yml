@@ -40,11 +40,18 @@ jobs:
             export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-$variant"
             /usr/bin/time -f 'WALL_SECONDS=%e' gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar "${flags[@]}" --build-cache --stacktrace --console=plain --profile --info 2>&1 | tee "evidence/$variant.log"
             cp -r upstream/build/reports/profile "evidence/$variant-profile"
+            grep -E 'Total Build Time|Configuring Projects|Task Execution|Dependency Resolution|<td>[0-9].*s</td>' upstream/build/reports/profile/*.html | head -30 || true
             VARIANT="$variant" python3 - <<'PY'
-          import hashlib, json, os, pathlib, zipfile
+          import hashlib, json, os, pathlib, re, zipfile
           root = pathlib.Path("upstream")
           entries = {}
           def record(name, data):
+              # Architectury's getUniqueIdentifier persists a random UUID under
+              # the project build directory. Normalize only the generated
+              # injector package identifier, preserving all other class bytes.
+              pattern = rb"(architectury_inject_[A-Za-z0-9_]+?_)[0-9a-f]{32}(_[0-9a-f]{64}[A-Za-z0-9]+/PlatformMethods)"
+              name = re.sub(pattern, lambda m: m[1]+b"0"*32+m[2], name.encode()).decode()
+              data = re.sub(pattern, lambda m: m[1]+b"0"*32+m[2], data)
               assert name not in entries, name
               entries[name] = hashlib.sha256(data).hexdigest()
           for module, jar in (("aci", "AdvancedCoreInfo-fabric-26.3-1.7.0.jar"), ("ali", "AdvancedLootInfo-fabric-26.3-2.7.0.jar")):

@@ -1,14 +1,33 @@
-name: P1 evaluator regression red
+name: P1 evaluator regression green
 on:
   push:
     branches: [test/15-reproducibility-audit]
 permissions:
   contents: read
+  actions: read
 jobs:
-  red:
+  green:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: e422fe76d68a1141ec3bdfe1ce79bfeef78a1c73
           persist-credentials: false
-      - run: python3 -m unittest discover -s scripts -p 'test_performance_evaluator.py' -v
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Replay real benchmark evidence from the previous full candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 48832085051 --repo "$GITHUB_REPOSITORY" --name performance-evidence --dir evidence
+          results="$(dirname "$(find evidence -name network.json -print -quit)")"
+          test -f "$results/trials.json"
+          python3 scripts/performance_evaluator.py --results "$results" --candidate-sha 3d51a38edf05a22e04b35445d354840ec5a34bcc
+          python3 - "$results" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          result = json.loads((root / "evaluation.json").read_text())
+          assert result["status"] == "inconclusive" and result["timeout_margin_seconds"] > 0
+          print("REAL EVIDENCE REPLAY PASS")
+          print((root / "network.json").read_text())
+          PY

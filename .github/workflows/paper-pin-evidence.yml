@@ -1,0 +1,36 @@
+name: Paper pin evidence
+on:
+  push:
+    branches: [fix/15-pinned-paper-runtime]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify published Paper identity against previous successful benchmark
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 48806426010 --name performance-evidence --dir prior-evidence
+          python3 - <<'PY'
+          import hashlib, json, pathlib, urllib.request
+          previous = json.loads(next(pathlib.Path("prior-evidence").rglob("paper-build.json")).read_text())
+          def fetch(url):
+              request = urllib.request.Request(url, headers={"User-Agent": "LootProxyServer-CI (https://github.com/yevgmaksimovvv/LootProxyServer)"})
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  return response.read()
+          metadata = json.loads(fetch("https://fill.papermc.io/v3/projects/paper/versions/26.3/builds/272"))
+          artifact = metadata["downloads"]["server:default"]
+          assert artifact == previous["downloads"]["server:default"]
+          digest = hashlib.sha256(fetch(artifact["url"])).hexdigest()
+          assert digest == artifact["checksums"]["sha256"]
+          print("PAPER_PIN=" + json.dumps({"minecraft": "26.3", "build": 272, "url": artifact["url"], "sha256": digest}))
+          PY
+      - name: Regression red
+        run: python3 -m unittest discover -s scripts -p 'test_paper_runtime.py' -v

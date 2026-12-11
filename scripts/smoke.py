@@ -8,6 +8,7 @@ import time
 import json
 import ctypes
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 
 from paper_runtime import acquire_paper, launch_paper
 from integration_fixture import prepare_fixture, signal_file
@@ -32,6 +33,30 @@ def wait(proc,log,patterns,seconds,offset=0):
             raise RuntimeError(f"{log.name}: process exited {proc.returncode}\n{output[-6000:]}")
         time.sleep(0.25)
     raise RuntimeError(f"{log.name}: missing {patterns}\n{output[-6000:]}")
+
+
+def prepare_with_paper_startup(process, log, project):
+    """Wait for Paper and prepare the independent client concurrently."""
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=1) as startup:
+        ready = startup.submit(wait, process, log,
+                               [r"26\.3-272\b", r"Native ALI snapshot ready",
+                                r"Enabling JReiProxyServer", r"Done \("], 300)
+        try:
+            prepare_client(project)
+            ready.result()
+            if process.poll() is not None:
+                raise RuntimeError(f"Paper exited during client preparation: {process.returncode}")
+        except BaseException:
+            # Wake the readiness waiter promptly; main's process-group cleanup
+            # remains responsible for waiting and escalation.
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            raise
+    print(f"STARTUP overlap ready seconds={time.monotonic()-started:.3f}", flush=True)
 
 
 def main():
@@ -103,13 +128,11 @@ def main():
         fixture = prepare_fixture(root, root / "integration/server/run", root / "integration/client/run")
         server, client, pack = fixture.server, fixture.client, fixture.pack
         shutil.copy2(fixture.fixture_jar, fixture.plugins)
-        prepare_client(root / "integration/client")
-
         paper = acquire_paper()
         sl = root / "paper-smoke.log"
         s = launch_paper(paper, server, sl, ["-Xms1g", "-Xmx3g"], fixture.agent)
         procs.append(s)
-        wait(s,sl,[r"26\.3-272\b",r"Native ALI snapshot ready",r"Enabling JReiProxyServer",r"Done \("],300)
+        prepare_with_paper_startup(s, sl, root / "integration/client")
         env=os.environ.copy()
         # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
         # Mesa lavapipe also provides a software Vulkan fallback.

@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/yevgmaksimovvv/LootProxyServer?include_prereleases)](https://github.com/yevgmaksimovvv/LootProxyServer/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Independent [Advanced Loot Info](https://github.com/yanny7/AdvancedLootInfo) server support for Paper. The bridge reads the active Minecraft loot registry, including datapack overrides, and sends ALI's original loot tree to Fabric clients. The upstream mod provides the JEI interface, probability calculations, conditions and tooltips.
+Independent server-side [Advanced Loot Info](https://github.com/yanny7/AdvancedLootInfo) server support for Paper. The bridge reads the active Minecraft loot registry, including datapack overrides, and sends ALI's original loot tree to Fabric clients. The upstream mod provides the JEI interface, probability calculations, conditions and tooltips.
 
 ## Compatibility
 

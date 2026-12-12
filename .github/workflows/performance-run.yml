@@ -149,6 +149,7 @@ jobs:
           path: |
             performance-work/**/logs/*.log
             performance-work/**/crash-reports/
+            performance-work/**/hs_err_pid*.log
             integration/perf-*/run/logs/
             integration/perf-*/run/crash-reports/
             integration/perf-*/run/hs_err_pid*.log

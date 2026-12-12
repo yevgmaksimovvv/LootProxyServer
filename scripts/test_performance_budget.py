@@ -36,6 +36,14 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(identity(env), profile["identity"])
         self.assertEqual(apply_budget(report, env, BUDGET)["status"], "pass")
 
+
+    def test_8573c_historical_profile_passes(self):
+        profile = next(p for p in BUDGET["profiles"]
+                       if p["identity"]["cpu_model"] == "INTEL(R) XEON(R) PLATINUM 8573C")
+        report, env = self.evidence(profile)
+        self.assertEqual(identity(env), profile["identity"])
+        self.assertEqual(apply_budget(report, env, BUDGET)["status"], "pass")
+
     def test_unknown_runner_uncalibrated(self):
         report, env = self.evidence()
         env["runner_image"] = "different"

@@ -171,7 +171,7 @@ callback cannot return success; synchronous log I/O itself is not
 preemptible. A second full matrix and matched timing evidence remain
 required.
 
-Separate exact CPU profiles use visible RAM rounded to the nearest GiB to tolerate minor boot-time accounting differences. The budget includes five AMD EPYC 7763 and two Intel Xeon 6975P-C references. Two additional pre-#16 successful AMD EPYC 9V74 runs, [48117641729](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48117641729) and [48142631739](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48142631739), are separately audited: their older Paper metadata records `id: 272` instead of `build: 272`, with the exact current pinned SHA-256 and server JAR name; runner image 20261129.15.1 is confirmed by the job logs. Raw six-trial, finite-distribution, queue-overlap, candidate/checkout, request timestamp, size, hash and first-attempt evidence was revalidated against the same operational conditions. The legacy schema is accepted only as historical reference evidence after this audit; the live evaluator still requires its current schema. No current-candidate data are used to set limits; the existing Intel thresholds are unchanged.
+Separate exact CPU profiles use visible RAM rounded to the nearest GiB to tolerate minor boot-time accounting differences. The budget includes five AMD EPYC 7763 and two Intel Xeon 6975P-C references. Two additional independently audited prior AMD EPYC 9V74 runs, [48117641729](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48117641729) and [48142631739](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48142631739), are separately audited: their older Paper metadata records `id: 272` instead of `build: 272`, with the exact current pinned SHA-256 and server JAR name; runner image 20261129.15.1 is confirmed by the job logs. Raw six-trial, finite-distribution, queue-overlap, candidate/checkout, request timestamp, size, hash and first-attempt evidence was revalidated against the same operational conditions. The legacy schema is accepted only as historical reference evidence after this audit; the live evaluator still requires its current schema. No current-candidate data are used to set limits; the existing Intel thresholds are unchanged.
 
 #### Second capacity matrix and calibrated gate
 
@@ -240,7 +240,7 @@ was relaxed. This run is not an accepted complete calibrated matrix.
 
 #### Audited AMD EPYC 9V45 calibration profile
 
-The exact AMD EPYC 9V45 profile is backed by two pre-Issue #16 benchmark
+The exact AMD EPYC 9V45 profile is backed by two independently audited prior benchmark
 jobs: [48074306963](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48074306963/job/147506634820)
 and [48151248154](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48151248154/job/147780055654).
 Both benchmark jobs completed successfully on four logical CPUs, runner image
@@ -275,4 +275,31 @@ artifact also retains JVM hs_err_pid*.log reports for future native crashes.
 The fix does not alter production code or the server transfer scheduler.
 The paired run in 49022426719 was also correctly rejected as uncalibrated:
 its AMD EPYC 9V45 profile had not yet been added. That profile is now backed
-by the two audited pre-Issue #16 runs above.
+by the two independently audited prior runs above.
+
+
+#### Audited Intel Xeon Platinum 8573C calibration profile
+
+The exact 8573C profile is backed by two independent prior paired benchmarks:
+the optimized-harness run in [A/B audit 48864642785](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48864642785/job/150265647012)
+and the completed paired benchmark in [matrix run 49025199829](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49025199829/job/150796551799).
+Both used four logical CPUs, runner image 20261129.15.1, 16 GiB visible RAM,
+Temurin 25.0.5.1+2, Gradle 9.7.1, the same pinned upstream, Paper 272,
+fixture, JVM flags and three paired trials. Candidate SHAs are distinct.
+The second workflow's paired benchmark completed with valid raw evidence but
+was marked uncalibrated because the 8573C profile did not yet exist; all four
+real-client matrix jobs and both functional integrations passed. Re-evaluating
+its paired series against the now-audited two-run profile yields no noisy or
+regression metrics. This profile is historical relative to the candidate
+currently under test; it is not used to evaluate either source run itself.
+
+#### Aggregated matrix evidence
+
+Each 1/2/5/10 result now carries a normalized runner_identity in the aggregate
+report: exact CPU model, logical CPU count, architecture, runner image, rounded
+RAM, JDK, Gradle and benchmark/runtime identity. Per-fixture output retains the
+common snapshot SHA-256; per-client output retains attempts, retries and
+upstream timeout counts alongside JEI readiness, request skew, completion
+spread, queue windows, TPS/MSPT, heap and RSS. The four isolated scenario
+results are therefore explicitly identifiable and are not represented as a
+same-machine scaling curve.

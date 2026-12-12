@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 from performance_evaluator import evaluate, log_integer, number, positive_integer, transfer_duration
+from performance_budget import identity as runner_identity
 
 COUNTS = (1, 2, 5, 10)
 UPSTREAM = "c8818b43eb006f68c342e40096ff1efa3e120fd9"
@@ -71,6 +72,7 @@ def evaluate_concurrency(report, environment, paper, candidate, count):
         for key in ("cpu", "memory", "java", "gradle", "runner_image"):
             if not isinstance(environment[key], str) or not environment[key].strip():
                 raise ValueError("Missing runner identity")
+        runner = runner_identity(environment)
         for key in ("peak_heap_bytes", "peak_rss_kib"):
             positive_integer(report[key], key)
         if count == 1:
@@ -106,6 +108,7 @@ def evaluate_concurrency(report, environment, paper, candidate, count):
                         raise ValueError("Received size differs from published snapshot")
                     hashes.add(digest(client["sha256"]))
                     timestamps = requests[name]
+                    timeouts = None
                     if wave == "initial":
                         data = positive_integer(client["data_observed_ms"], "data observed")
                         ready = positive_integer(client["jei_ready_ms"], "JEI ready")
@@ -128,7 +131,9 @@ def evaluate_concurrency(report, environment, paper, candidate, count):
                     if duration >= 30 or attempts != 1:
                         regressions.append(f"{mode}/{wave}/{name}: request exhausted first window")
                     measured.append({"client": name, "seconds": duration, "jei_seconds": jei_seconds,
-                                     "attempts": attempts, "first_request_ms": timestamps[0], "complete_ms": end})
+                                     "attempts": attempts, "retries": attempts - 1,
+                                     "upstream_timeouts": timeouts,
+                                     "first_request_ms": timestamps[0], "complete_ms": end})
                 queue = validate_window(row["windows"][wave], count)
                 if mode == "expanded" and wave == "explicit" and queue != count:
                     raise ValueError("Expanded wave lacks witnessed simultaneous queue entries")
@@ -136,9 +141,11 @@ def evaluate_concurrency(report, environment, paper, candidate, count):
                 phases[wave]["window"] = row["windows"][wave]
             if len(hashes) != 1:
                 raise ValueError("Snapshot digest differs within fixture")
-            fixtures[mode] = {"snapshot": row["snapshot"], "fixture_sha256": row["fixture_sha256"], **phases}
+            fixtures[mode] = {"snapshot": row["snapshot"], "fixture_sha256": row["fixture_sha256"],
+                              "snapshot_sha256": next(iter(hashes)), **phases}
         return {"status": "regression" if regressions else "pass", "count": count,
-                "regressions": regressions, "timeout_margin_seconds": 30-max(durations),
+                "runner_identity": runner, "regressions": regressions,
+                "timeout_margin_seconds": 30-max(durations),
                 "fixtures": fixtures, "vanilla": report["vanilla"]}
     except (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError) as error:
         return {"status": "invalid", "reason": str(error)}

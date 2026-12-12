@@ -31,8 +31,12 @@ class ConcurrencyEvidenceTests(unittest.TestCase):
         environment = {"candidate": candidate, "checkout": candidate, "concurrency": 2,
                        "fixture_sha256": "a" * 64, "paper_build": 272,
                        "upstream": "c8818b43eb006f68c342e40096ff1efa3e120fd9",
-                       "cpu": "Model name: AMD", "memory": "MemTotal: 16000000 kB",
-                       "java": "Temurin 25", "gradle": "Gradle 9.7.1", "runner_image": "test"}
+                       "cpu": "Architecture: x86_64\nCPU(s): 4\nModel name: AMD",
+                       "memory": "MemTotal: 16000000 kB",
+                       "java": "OpenJDK Runtime Environment Temurin-25.0.5.1+2",
+                       "gradle": "Gradle 9.7.1", "runner_image": "20261129.15.1",
+                       "java_flags": ["-Xms1g", "-Xmx3g", "-Dlootproxy.benchmark=true", "-Ddisable.watchdog=true"],
+                       "steady_seconds": 15, "extra_tables": 1536, "trials": 3}
         return report, environment, {"build": 272}, candidate, 2
 
     def evaluate(self, args):
@@ -43,6 +47,25 @@ class ConcurrencyEvidenceTests(unittest.TestCase):
         result = self.evaluate(self.evidence())
         self.assertEqual(result["status"], "pass")
         self.assertEqual(result["timeout_margin_seconds"], 29.5)
+        self.assertEqual(result["runner_identity"], {
+            "cpu_model": "AMD", "cpu_count": 4, "architecture": "x86_64",
+            "runner_image": "20261129.15.1", "ram_gib_rounded": 15,
+            "java_version": "Temurin-25.0.5.1+2", "gradle_version": "9.7.1",
+            "upstream": "c8818b43eb006f68c342e40096ff1efa3e120fd9",
+            "fixture_sha256": "a" * 64, "paper_build": 272,
+            "java_flags": ["-Xms1g", "-Xmx3g", "-Dlootproxy.benchmark=true", "-Ddisable.watchdog=true"],
+            "steady_seconds": 15, "extra_tables": 1536, "trials": 3})
+        self.assertEqual(result["fixtures"]["ordinary"]["snapshot_sha256"], "a" * 64)
+        initial = result["fixtures"]["expanded"]["initial"]["clients"][0]
+        self.assertEqual((initial["attempts"], initial["retries"], initial["upstream_timeouts"]), (1, 0, 0))
+        explicit = result["fixtures"]["expanded"]["explicit"]["clients"][0]
+        self.assertEqual((explicit["attempts"], explicit["retries"]), (1, 0))
+
+
+    def test_incomplete_runner_identity_fails_closed(self):
+        args = self.evidence()
+        args[1]["cpu"] = "Model name: AMD"
+        self.assertEqual(self.evaluate(args)["status"], "invalid")
 
     def test_missing_client_wrong_hash_and_unwitnessed_overlap_fail_closed(self):
         for mutation in ("client", "hash", "overlap", "candidate", "fixture", "count"):
@@ -76,7 +99,13 @@ class ConcurrencyEvidenceTests(unittest.TestCase):
                     client.update(data_observed_ms=130500, jei_ready_ms=131000, upstream_timeouts=1,
                                   upstream_attempts=2)
                     initial["server_requests"].append(["Perf01", "130000"])
-                self.assertEqual(self.evaluate(args)["status"], "regression")
+                result = self.evaluate(args)
+                self.assertEqual(result["status"], "regression")
+                if mutation == "retry":
+                    client = next(row for row in result["fixtures"]["expanded"]["initial"]["clients"]
+                                  if row["client"] == "Perf01")
+                    self.assertEqual((client["attempts"], client["retries"], client["upstream_timeouts"]),
+                                     (2, 1, 1))
 
 
 if __name__ == "__main__":

@@ -236,3 +236,43 @@ failure, not evidence of a queue throughput regression. The paired gate
 also reported `NOISY` on `steady_tps_loss`: historical baseline range is
 zero and this run observed a one-sample tick-rate deviation. No threshold
 was relaxed. This run is not an accepted complete calibrated matrix.
+
+
+#### Audited AMD EPYC 9V45 calibration profile
+
+The exact AMD EPYC 9V45 profile is backed by two pre-Issue #16 benchmark
+jobs: [48074306963](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48074306963/job/147506634820)
+and [48151248154](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48151248154/job/147780055654).
+Both benchmark jobs completed successfully on four logical CPUs, runner image
+20261129.15.1, 16 GiB visible RAM, Temurin 25.0.5.1+2, Gradle 9.7.1,
+the pinned upstream, fixture, Paper 272 and the same Java flags. Candidate
+SHAs and all six paired trial series are distinct and retained in the budget.
+The first workflow had a separate integration-failure-recovery failure; its
+performance benchmark job itself succeeded. The second workflow passed its
+full gate. Both old Paper metadata files use id: 272 rather than the current
+build: 272 field; the official paper-26.3-272.jar filename and pinned
+SHA-256 were verified against the runtime pin. The historical schema is used
+only for these independently audited references; live evidence still must
+match the current schema.
+
+#### Concurrent client native-library extraction
+
+[Run 49022426719](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49022426719) had
+successful 1-, 2- and 10-client capacity jobs, but the five-client job lost
+a JVM during LWJGL native bootstrap with a SIGBUS; its log also showed an
+LWJGL native/classpath hash mismatch. The clients shared the default LWJGL
+extraction directory. LWJGL 3.4.3's
+[SharedLibraryLoader](https://github.com/LWJGL/lwjgl3/blob/3.4.3/modules/lwjgl/core/src/main/java/org/lwjgl/system/SharedLibraryLoader.java)
+extracts a missing or mismatched native file before acquiring its file lock.
+The lock serializes threads inside one JVM, not concurrent JVM extraction,
+so multiple clients can race while replacing the same mapped native file.
+
+Each benchmark JVM now sets the supported
+-Dorg.lwjgl.system.SharedLibraryExtractPath property to a dedicated
+.lwjgl-natives directory inside its own game directory. This preserves the
+shared immutable Java classpath while isolating native extraction. The failure
+artifact also retains JVM hs_err_pid*.log reports for future native crashes.
+The fix does not alter production code or the server transfer scheduler.
+The paired run in 49022426719 was also correctly rejected as uncalibrated:
+its AMD EPYC 9V45 profile had not yet been added. That profile is now backed
+by the two audited pre-Issue #16 runs above.

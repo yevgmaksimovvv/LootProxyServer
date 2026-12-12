@@ -893,6 +893,217 @@
           }
         }
       ]
+    },
+    {
+      "identity": {
+        "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+        "cpu_count": 4,
+        "architecture": "x86_64",
+        "runner_image": "20261129.15.1",
+        "java_version": "Temurin-25.0.5.1+2",
+        "gradle_version": "9.7.1",
+        "upstream": "c8818b43eb006f68c342e40096ff1efa3e120fd9",
+        "fixture_sha256": "c5b3c0786d0c3a58c4041dd8c7ec8700e05dcce4278b243abcb32fccedc19b69",
+        "paper_build": 272,
+        "java_flags": [
+          "-Xms1g",
+          "-Xmx3g",
+          "-Dlootproxy.benchmark=true",
+          "-Ddisable.watchdog=true"
+        ],
+        "steady_seconds": 15,
+        "extra_tables": 1536,
+        "trials": 3,
+        "ram_gib_rounded": 16
+      },
+      "references": [
+        {
+          "run_id": 48074306963,
+          "candidate": "d4802e953d3348c04b314f9fb060a27f48b2e0a0",
+          "runner_job_id": 147506634820,
+          "legacy_paper_id": 272,
+          "paper_sha256": "39b0e9c5ff7aaf095ae2e55f514036fb3e9ecacc9b980f6aff0fe858702d2d04",
+          "metrics": {
+            "startup_ready_ms": {
+              "baseline": [
+                7408,
+                7802,
+                7928
+              ],
+              "enabled": [
+                9636,
+                8989,
+                9852
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                730,
+                946,
+                947
+              ],
+              "enabled": [
+                1380,
+                1532,
+                1766
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.633306,
+                0.737079,
+                0.727335
+              ],
+              "enabled": [
+                0.641557,
+                0.608366,
+                0.762127
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -19.998662296836333,
+                -19.998662296836333,
+                -20
+              ],
+              "enabled": [
+                -20,
+                -20,
+                -20
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                272368216,
+                272351280,
+                272226856
+              ],
+              "enabled": [
+                277310848,
+                277394440,
+                277388480
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1453324,
+                1484340,
+                1444668
+              ],
+              "enabled": [
+                1462320,
+                1471156,
+                1467324
+              ]
+            },
+            "peak_rss_kib": {
+              "baseline": [
+                1540988,
+                1484340,
+                1531708
+              ],
+              "enabled": [
+                1465896,
+                1471160,
+                1571092
+              ]
+            }
+          }
+        },
+        {
+          "run_id": 48151248154,
+          "candidate": "59343d4ede57064ab7ba8be1cc2736f14be00d12",
+          "runner_job_id": 147780055654,
+          "legacy_paper_id": 272,
+          "paper_sha256": "39b0e9c5ff7aaf095ae2e55f514036fb3e9ecacc9b980f6aff0fe858702d2d04",
+          "metrics": {
+            "startup_ready_ms": {
+              "baseline": [
+                8017,
+                7305,
+                8057
+              ],
+              "enabled": [
+                11085,
+                9751,
+                9730
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                941,
+                982,
+                997
+              ],
+              "enabled": [
+                1558,
+                1400,
+                1797
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.730565,
+                0.703714,
+                0.819039
+              ],
+              "enabled": [
+                0.850567,
+                0.623363,
+                0.729642
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20,
+                -20,
+                -20.001337882132585
+              ],
+              "enabled": [
+                -20,
+                -20.001337882132585,
+                -20
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                273856536,
+                271887896,
+                273823136
+              ],
+              "enabled": [
+                277548776,
+                277370496,
+                277551256
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1445252,
+                1448248,
+                1444912
+              ],
+              "enabled": [
+                1468720,
+                1474756,
+                1478248
+              ]
+            },
+            "peak_rss_kib": {
+              "baseline": [
+                1531460,
+                1539232,
+                1533440
+              ],
+              "enabled": [
+                1468720,
+                1474828,
+                1585808
+              ]
+            }
+          }
+        }
+      ]
     }
   ]
 }

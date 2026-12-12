@@ -103,7 +103,15 @@ def benchmark_command(runtime, username, game_dir):
 
     replace("--username", username, BENCHMARK_USERNAME)
     replace("--gameDir", str(game_dir.resolve()))
-    if any(arg.startswith("-Duser.dir=") for arg in runtime["jvm_args"]):
+    jvm_args = list(runtime["jvm_args"])
+    native_property = "-Dorg.lwjgl.system.SharedLibraryExtractPath="
+    if any(arg == native_property[:-1] or arg.startswith(native_property) for arg in jvm_args):
+        raise ValueError("Prepared launcher already overrides the LWJGL native extraction path")
+    if any(arg.startswith("-Duser.dir=") for arg in jvm_args):
         raise ValueError("Prepared launcher overrides the game working directory")
-    return [runtime["java"], *runtime["jvm_args"], "-cp", os.pathsep.join(runtime["classpath"]),
+    # LWJGL 3.4.3 extracts natives before taking its file lock. Concurrent JVMs
+    # must not share the default temporary extraction directory.
+    native_dir = game_dir.resolve() / ".lwjgl-natives"
+    jvm_args.append(native_property + str(native_dir))
+    return [runtime["java"], *jvm_args, "-cp", os.pathsep.join(runtime["classpath"]),
             runtime["main_class"], *args]

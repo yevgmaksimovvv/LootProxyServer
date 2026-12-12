@@ -9,12 +9,12 @@ BUDGET = json.loads((Path(__file__).resolve().parents[1] / "docs/performance-bud
 
 
 class BudgetTests(unittest.TestCase):
-    def evidence(self):
-        profile = BUDGET["profiles"][0]
+    def evidence(self, profile=None):
+        profile = profile or BUDGET["profiles"][0]
         env = dict(profile["identity"])
-        env.update(cpu="Architecture: x86_64\nCPU(s): 4\nModel name: AMD EPYC 7763 64-Core Processor",
+        env.update(cpu=f"Architecture: {profile['identity']['architecture']}\nCPU(s): {profile['identity']['cpu_count']}\nModel name: {profile['identity']['cpu_model']}",
                    java="OpenJDK Runtime Environment Temurin-25.0.5.1+2",
-                   gradle="Gradle 9.7.1", memory="MemTotal: 16366632 kB\n")
+                   gradle="Gradle 9.7.1", memory=f"MemTotal: {profile['identity']['ram_gib_rounded'] * 1048576} kB\n")
         paired = {}
         for name, row in profile["references"][0]["metrics"].items():
             baseline, enabled = row["baseline"], row["enabled"]
@@ -26,6 +26,14 @@ class BudgetTests(unittest.TestCase):
     def test_reference_passes(self):
         report, env = self.evidence()
         self.assertEqual(identity(env), BUDGET["profiles"][0]["identity"])
+        self.assertEqual(apply_budget(report, env, BUDGET)["status"], "pass")
+
+
+    def test_9v45_historical_profile_passes(self):
+        profile = next(p for p in BUDGET["profiles"]
+                       if p["identity"]["cpu_model"] == "AMD EPYC 9V45 96-Core Processor")
+        report, env = self.evidence(profile)
+        self.assertEqual(identity(env), profile["identity"])
         self.assertEqual(apply_budget(report, env, BUDGET)["status"], "pass")
 
     def test_unknown_runner_uncalibrated(self):

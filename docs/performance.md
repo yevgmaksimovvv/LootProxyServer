@@ -201,9 +201,38 @@ with no measured median-delta regression. The aggregate and required
 fast gate failed. The reference limit was not raised. This is a second
 complete capacity observation, not a second successful full workflow.
 
-Controlled wall-clock A/B evidence is collected separately in temporary
-draft [PR #31](https://github.com/yevgmaksimovvv/LootProxyServer/pull/31), comparing the exact
-instrumented baseline script and the updated harness on the same runner
-with identical verified runtime/build artifacts and counterbalanced
-execution order. The audit branch is not intended for merge. No controlled
-end-to-end improvement is claimed until both comparisons complete.
+#### Controlled end-to-end harness comparison
+
+Temporary audit [CI 48864642785](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48864642785)
+completed both counterbalanced orders. Each runner executed the exact
+instrumented baseline script from `2b7828a2` and the optimized harness
+sequentially with the same verified Paper/build/runtime, upstream, fixture,
+JDK, Gradle, client heap, seed and six paired server trials. The four
+measured runs matched identity within each runner; the two runner profiles
+are deliberately reported separately.
+
+| Runner profile | Order | Legacy harness | Optimized harness | Wall-time reduction |
+|---|---|---:|---:|---:|
+| AMD EPYC 7763, 4 vCPU | Legacy first | 429.916 s | 369.544 s | 14.04% |
+| Intel Xeon Platinum 8573C, 4 vCPU | Optimized first | 395.832 s | 341.745 s | 13.66% |
+
+Both orders show a 13.7–14.0% reduction. The opposite execution order
+reduces the risk that the result is only a first-run/cache-order effect.
+Absolute times must not be averaged across CPU profiles. The optimized
+`performance.py`, `client_runtime.py`, `benchmark_wave.py` and
+`performance_evaluator.py` used in the audit are byte-identical to the
+corresponding files at the current PR #30 head (`089b8f97`). This is
+controlled evidence for end-to-end harness-time reduction, not for faster
+production snapshot transfer. Temporary audit PR #31 has served its
+purpose and is closed without merging; its workflow changes are not part
+of the product branch.
+
+[Subsequent full CI 48865906692](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48865906692)
+passed build, tests and both functional integrations, but did not pass the
+full matrix: the five-client job lost one Minecraft JVM to a native
+`SIGBUS` (exit 134, reported in `ld-linux-x86-64.so.2`) during client
+startup, before any transfer request. This is a runner/client-process
+failure, not evidence of a queue throughput regression. The paired gate
+also reported `NOISY` on `steady_tps_loss`: historical baseline range is
+zero and this run observed a one-sample tick-rate deviation. No threshold
+was relaxed. This run is not an accepted complete calibrated matrix.

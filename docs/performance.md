@@ -343,6 +343,36 @@ server SLA or isolate a TransferQueue bottleneck. Retain the existing
 four-frame-per-tick shared queue provisionally; no production scheduler or
 protocol changes are included.
 
-This is the first complete calibrated run on the current harness. A second
-successful full run on a comparable calibrated runner profile is still
-required before Issue #16 is handed to independent review.
+This is the first complete calibrated run on the current harness. The
+second successful full run is recorded below; both paired gates used the
+same AMD EPYC 7763 runner profile and passed without noise or regression.
+
+
+#### Second complete calibrated performance workflow
+
+[CI 49028470860](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49028470860)
+also completed successfully: 77 Python tests, both original integration
+scenarios, all four real-client capacity jobs, the paired calibrated gate and
+the aggregate fast gate passed. Its paired benchmark used the same AMD EPYC
+7763 profile as run 490270 (4 logical CPUs, runner image 20261129.15.1);
+the calibrated gate reported no noisy metrics or regressions and a 29.316 s
+transfer-timeout margin.
+
+| Real clients | Matrix runner CPU | Expanded snapshot | Max expanded explicit transfer | Overall 30 s margin |
+|---:|---|---:|---:|---:|
+| 1 | Intel Xeon 6973P-C | 607,324 B / 25 chunks | 0.400 s | 29.164 s |
+| 2 | Intel Xeon Platinum 8573C | 607,375 B / 25 chunks | 0.697 s | 26.818 s |
+| 5 | AMD EPYC 9V74 | 607,363 B / 25 chunks | 1.727 s | 23.006 s |
+| 10 | Intel Xeon 6975P-C | 607,370 B / 25 chunks | 3.494 s | 17.642 s |
+
+All four matrix scenarios completed on the first attempt with matching
+per-fixture client hashes and no retries or upstream timeouts. Matrix jobs
+used distinct runner models, all preserved in the aggregate report; these
+numbers are not presented as a same-machine scaling curve. The paired
+benchmark runner identity is comparable to the first full run.
+
+Two complete calibrated performance workflows are now successful:
+[49027024396](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49027024396) and
+[49028470860](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49028470860). The
+independent-review acceptance evidence is complete. The existing production
+TransferQueue and protocol remain unchanged.

@@ -171,7 +171,7 @@ callback cannot return success; synchronous log I/O itself is not
 preemptible. A second full matrix and matched timing evidence remain
 required.
 
-Separate exact CPU profiles use visible RAM rounded to the nearest GiB to tolerate minor boot-time accounting differences. The budget includes five AMD EPYC 7763 and two Intel Xeon 6975P-C references. Two additional independently audited prior AMD EPYC 9V74 runs, [48117641729](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48117641729) and [48142631739](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48142631739), are separately audited: their older Paper metadata records `id: 272` instead of `build: 272`, with the exact current pinned SHA-256 and server JAR name; runner image 20261129.15.1 is confirmed by the job logs. Raw six-trial, finite-distribution, queue-overlap, candidate/checkout, request timestamp, size, hash and first-attempt evidence was revalidated against the same operational conditions. The legacy schema is accepted only as historical reference evidence after this audit; the live evaluator still requires its current schema. No current-candidate data are used to set limits; the existing Intel thresholds are unchanged.
+Separate exact CPU profiles use visible RAM rounded to the nearest GiB to tolerate minor boot-time accounting differences. The budget contains 13 prior-run references across five exact profiles: AMD EPYC 7763 (5), Intel Xeon 6975P-C (2), AMD EPYC 9V74 (2), AMD EPYC 9V45 (2), and Intel Xeon Platinum 8573C (2). Two additional independently audited prior AMD EPYC 9V74 runs, [48117641729](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48117641729) and [48142631739](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48142631739), are separately audited: their older Paper metadata records `id: 272` instead of `build: 272`, with the exact current pinned SHA-256 and server JAR name; runner image 20261129.15.1 is confirmed by the job logs. Raw six-trial, finite-distribution, queue-overlap, candidate/checkout, request timestamp, size, hash and first-attempt evidence was revalidated against the same operational conditions. The legacy schema is accepted only as historical reference evidence after this audit; the live evaluator still requires its current schema. No current-candidate data are used to set limits; the existing Intel thresholds are unchanged.
 
 #### Second capacity matrix and calibrated gate
 
@@ -303,3 +303,46 @@ upstream timeout counts alongside JEI readiness, request skew, completion
 spread, queue windows, TPS/MSPT, heap and RSS. The four isolated scenario
 results are therefore explicitly identifiable and are not represented as a
 same-machine scaling curve.
+
+
+#### First complete calibrated performance workflow
+
+[CI 49027024396](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49027024396)
+completed successfully: 76 Python tests, both original Fabric/ALI/ACI/JEI
+integration scenarios, the paired calibrated benchmark, all four real-client
+capacity jobs and the aggregate fast gate passed. The paired run used AMD EPYC
+7763 (4 logical CPUs, runner image 20261129.15.1). Its calibrated gate reported
+no noisy metrics or regressions and retained a 29.338 s transfer-timeout margin.
+
+| Real clients | Runner CPU | Ordinary snapshot | Expanded snapshot | Max initial ordinary / expanded | Max explicit ordinary / expanded | Max active queue | Overall 30 s margin |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | AMD EPYC 7763 | 54,532 B / 3 chunks | 607,353 B / 25 chunks | 2.234 / 0.809 s | 0.100 / 0.399 s | 1 | 27.766 s |
+| 2 | AMD EPYC 7763 | 54,525 B / 3 chunks | 607,378 B / 25 chunks | 4.029 / 2.840 s | 0.104 / 0.699 s | 2 | 25.971 s |
+| 5 | AMD EPYC 9V74 | 54,525 B / 3 chunks | 607,329 B / 25 chunks | 7.748 / 6.605 s | 0.227 / 1.712 s | 5 | 22.252 s |
+| 10 | AMD EPYC 7763 | 54,528 B / 3 chunks | 607,324 B / 25 chunks | 18.701 / 15.973 s | 2.293 / 3.469 s | 10 | 11.299 s |
+
+The vanilla snapshot was 55,746 bytes / 3 chunks. All initial and explicit
+client requests completed on their first attempt; no upstream timeouts or
+retries were observed. SHA-256 values matched across clients within each
+fixture/scenario. Independent server starts can produce different snapshot
+hashes, so the aggregate report records each scenario's digest separately.
+
+The 1-, 2- and 10-client jobs ran on AMD EPYC 7763; the five-client job ran
+on AMD EPYC 9V74. These are isolated runners, not one same-machine scaling
+curve. The aggregate JSON carries each runner identity, per-client request
+skew/completion spread, attempts/retries/timeouts, hashes, queue depth, TPS,
+MSPT, heap and RSS.
+
+At ten clients the expanded explicit window reached queue depth 10 and still
+completed every transfer in at most 3.469 s. The shared four-vCPU runner also
+showed a short ordinary explicit p95 MSPT of 223.579 ms / 10.14 observed TPS;
+the expanded explicit window was 25.884 ms / 20.14 TPS. Client JVMs and Paper
+share the same four logical CPUs, and the short windows are sensitive to host
+contention and tick catch-up. These observations do not establish a general
+server SLA or isolate a TransferQueue bottleneck. Retain the existing
+four-frame-per-tick shared queue provisionally; no production scheduler or
+protocol changes are included.
+
+This is the first complete calibrated run on the current harness. A second
+successful full run on a comparable calibrated runner profile is still
+required before Issue #16 is handed to independent review.

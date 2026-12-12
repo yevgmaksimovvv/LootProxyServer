@@ -125,6 +125,8 @@ def evaluate_concurrency(report, environment, paper, candidate, count):
                     else:
                         positive_integer(client["decoded_loot_entries"], "decoded entries")
                         duration, attempts = transfer_duration(client, timestamps)
+                        # PerformanceClient retries only after its upstream wait expires.
+                        timeouts = attempts - 1
                         end = client["complete_ms"]
                         jei_seconds = None
                     durations.append(duration)

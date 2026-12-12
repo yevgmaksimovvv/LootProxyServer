@@ -59,8 +59,24 @@ class ConcurrencyEvidenceTests(unittest.TestCase):
         initial = result["fixtures"]["expanded"]["initial"]["clients"][0]
         self.assertEqual((initial["attempts"], initial["retries"], initial["upstream_timeouts"]), (1, 0, 0))
         explicit = result["fixtures"]["expanded"]["explicit"]["clients"][0]
-        self.assertEqual((explicit["attempts"], explicit["retries"]), (1, 0))
+        self.assertEqual((explicit["attempts"], explicit["retries"], explicit["upstream_timeouts"]), (1, 0, 0))
 
+
+
+    def test_explicit_retries_are_reported_as_upstream_timeouts(self):
+        args = self.evidence()
+        explicit = args[0]["fixtures"]["expanded"]["explicit"]
+        client = explicit["clients"][0]
+        client.update(first_send_ms=200000, last_send_ms=230000, complete_ms=230500,
+                      attempts=2, sends=[["200000", "1"], ["230000", "2"]],
+                      completion_seconds=30.5)
+        explicit["server_requests"].append(["Perf01", "230010"])
+        result = self.evaluate(args)
+        self.assertEqual(result["status"], "regression")
+        measured = next(row for row in result["fixtures"]["expanded"]["explicit"]["clients"]
+                        if row["client"] == "Perf01")
+        self.assertEqual((measured["attempts"], measured["retries"], measured["upstream_timeouts"]),
+                         (2, 1, 1))
 
     def test_incomplete_runner_identity_fails_closed(self):
         args = self.evidence()

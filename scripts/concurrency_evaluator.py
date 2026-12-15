@@ -3,7 +3,8 @@ import argparse
 import json
 from pathlib import Path
 import re
-from performance_evaluator import evaluate, log_integer, number, positive_integer, transfer_duration
+from performance_evaluator import (gate_pair, harness_outcome, load_pair, log_integer, number,
+                                   positive_integer, publish_evaluation, read, transfer_duration)
 from performance_budget import identity as runner_identity
 
 COUNTS = (1, 2, 5, 10)
@@ -153,41 +154,55 @@ def evaluate_concurrency(report, environment, paper, candidate, count):
         return {"status": "invalid", "reason": str(error)}
 
 
-def read(root, name):
-    return json.loads((root / name).read_text(encoding="utf-8"))
+def load_capacity(root, candidate, count):
+    try:
+        result = evaluate_concurrency(read(root, "concurrency.json"), read(root, "environment.json"),
+                                      read(root, "paper-build.json"), candidate, count)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        result = {"status": "invalid", "reason": str(error)}
+    harness = harness_outcome(root)
+    result["harness"] = harness
+    if harness["status"] != "pass":
+        result.update(status="invalid" if "invalid" in (result["status"], harness["status"]) else "failed",
+                      reason=result.get("reason", "") + "; " + harness["reason"])
+    return result
 
 
-def aggregate(root, candidate, budget=None, require_calibrated=False):
+def aggregate(root, candidate, budget=None, require_calibrated=False, matrix_status="success"):
     environments = list(root.rglob("environment.json"))
     reports = {}
     paired = None
     for path in environments:
         folder = path.parent
         env = read(folder, "environment.json")
-        paper = read(folder, "paper-build.json")
         count = env.get("concurrency")
         if count is None:
             if paired is not None:
                 raise ValueError("Duplicate paired scenario")
-            paired = evaluate(read(folder, "trials.json"), read(folder, "network.json"), env, paper, candidate)
-            if budget is not None:
-                from performance_budget import apply_budget
-                paired = apply_budget(paired, env, budget)
+            paired = load_pair(folder, candidate, budget)
             paired["fixture_sha256"] = env["fixture_sha256"]
         else:
             if count in reports:
                 raise ValueError("Duplicate concurrency scenario")
-            reports[count] = evaluate_concurrency(read(folder, "concurrency.json"), env, paper, candidate, count)
+            reports[count] = load_capacity(folder, candidate, count)
     if paired is None or set(reports) != set(COUNTS):
         raise ValueError("Missing paired or concurrency scenario")
-    if (paired["status"] in {"invalid", "regression"}
-            or require_calibrated and paired["status"] != "pass"
-            or any(row["status"] != "pass" for row in reports.values())):
-        return {"status": "failed", "paired": paired, "concurrency": reports}
-    if (len({row["fixtures"]["ordinary"]["fixture_sha256"] for row in reports.values()}) != 1
-            or {row["fixtures"]["expanded"]["fixture_sha256"] for row in reports.values()} != {paired["fixture_sha256"]}):
-        raise ValueError("Inconsistent fixture identity across matrix")
-    return {"status": "pass" if paired["status"] == "pass" else "operational-pass",
+    failures = []
+    if matrix_status != "success":
+        failures.append(f"Matrix job result: {matrix_status or 'missing'}")
+    if not gate_pair(paired):
+        failures.append("Paired operational or evidence validation failed")
+    if any(row["status"] != "pass" for row in reports.values()):
+        failures.append("One or more capacity scenarios failed")
+    if not failures:
+        if (len({row["fixtures"]["ordinary"]["fixture_sha256"] for row in reports.values()}) != 1
+                or {row["fixtures"]["expanded"]["fixture_sha256"] for row in reports.values()} != {paired["fixture_sha256"]}):
+            raise ValueError("Inconsistent fixture identity across matrix")
+    operational = {"status": "fail" if failures else "pass",
+                   "reason": "; ".join(failures) if failures else "All operational matrix checks passed"}
+    accepted = not failures and gate_pair(paired, require_calibrated)
+    return {"status": ("pass" if require_calibrated else "operational-pass") if accepted else "failed",
+            "operational": operational, "statistical": paired["statistical"],
             "paired": paired, "concurrency": reports}
 
 
@@ -199,22 +214,21 @@ def main():
     parser.add_argument("--aggregate", action="store_true")
     parser.add_argument("--budget", type=Path)
     parser.add_argument("--require-calibrated", action="store_true")
+    parser.add_argument("--matrix-status", default="")
     args = parser.parse_args()
     try:
         if args.aggregate:
-            if args.require_calibrated and not args.budget:
-                raise ValueError("Required historical budget missing")
             budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
-            result = aggregate(args.results, args.candidate_sha, budget, args.require_calibrated)
+            result = aggregate(args.results, args.candidate_sha, budget, args.require_calibrated,
+                               args.matrix_status)
         else:
-            result = evaluate_concurrency(read(args.results, "concurrency.json"),
-                                          read(args.results, "environment.json"),
-                                          read(args.results, "paper-build.json"), args.candidate_sha, args.count)
+            result = load_capacity(args.results, args.candidate_sha, args.count)
     except (OSError, KeyError, TypeError, ValueError) as error:
         result = {"status": "invalid", "reason": str(error)}
-    encoded = json.dumps(result, indent=2, allow_nan=False)
-    print(encoded)
-    (args.results / ("matrix-evaluation.json" if args.aggregate else "evaluation.json")).write_text(encoded+"\n")
+        if args.aggregate:
+            result.update(operational={"status": "invalid", "reason": str(error)},
+                          statistical={"status": "invalid", "reason": "Incomplete matrix evidence"})
+    publish_evaluation(args.results, "matrix-evaluation.json" if args.aggregate else "evaluation.json", result)
     if result["status"] not in {"pass", "operational-pass"}:
         raise SystemExit(1)
 

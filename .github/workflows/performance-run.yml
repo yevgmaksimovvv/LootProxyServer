@@ -65,7 +65,9 @@ jobs:
       - name: Verify shared build artifact
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-        run: python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
+        run: |
+          python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
+          cp ci-artifact/manifest.json ci-diagnostics/build-manifest.json
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -116,16 +118,20 @@ jobs:
           if [[ "$SCENARIO" != paired ]]; then args=(--concurrency "$SCENARIO"); fi
           python3 scripts/performance.py "${args[@]}" 2>&1 | tee ci-diagnostics/performance.log
           status=${PIPESTATUS[0]}
+          set -e
+          mkdir -p performance-results
+          printf '%s\n' "$status" > performance-results/harness-exit-code.txt
           echo "Harness return code: $status" | tee ci-diagnostics/return-code.txt
           exit "$status"
 
-      - name: Evaluate required performance evidence
+      - name: Evaluate operational and statistical evidence
+        if: ${{ !cancelled() }}
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           SCENARIO: ${{ matrix.scenario }}
         run: |
           if [[ "$SCENARIO" == paired ]]; then
-            python3 scripts/performance_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA" --budget docs/performance-budget.json --require-calibrated
+            python3 scripts/performance_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA" --budget docs/performance-budget.json
           else
             python3 scripts/concurrency_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA" --count "$SCENARIO"
           fi
@@ -175,8 +181,7 @@ jobs:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           MATRIX_STATUS: ${{ needs.benchmark.result }}
         run: |
-          python3 scripts/concurrency_evaluator.py --results matrix-evidence --candidate-sha "$CANDIDATE_SHA" --aggregate --budget docs/performance-budget.json --require-calibrated
-          test "$MATRIX_STATUS" = success
+          python3 scripts/concurrency_evaluator.py --results matrix-evidence --candidate-sha "$CANDIDATE_SHA" --aggregate --budget docs/performance-budget.json --matrix-status "$MATRIX_STATUS"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

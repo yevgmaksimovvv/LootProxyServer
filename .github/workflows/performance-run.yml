@@ -148,6 +148,7 @@ jobs:
           name: performance-work-on-failure-${{ matrix.scenario }}
           path: |
             performance-work/**/logs/*.log
+            performance-work/**/performance-ticks.tsv
             performance-work/**/crash-reports/
             performance-work/**/hs_err_pid*.log
             integration/perf-*/run/logs/

@@ -69,32 +69,69 @@ def wait_wave(waits, pattern, seconds, *, on_complete=None, clock=time.monotonic
 
 
 def stop_groups(processes, term_seconds=15, kill_seconds=10, *, clock=time.monotonic,
-                sleep=time.sleep, signal_group=os.killpg):
-    """Signal all children together; bound cleanup independently of client count."""
-    pending = {name: proc for name, proc in processes if proc.poll() is None}
+                sleep=time.sleep, signal_group=os.killpg, kill_only=False, on_stopped=None):
+    """Reap leaders and drain their owned process groups against one deadline.
+
+    Each launch uses start_new_session=True, so its original PID is also its
+    PGID. A reaped xvfb-run leader does not imply Java/Xvfb have exited.
+    """
+    started = clock()
+    term_deadline = started + (0 if kill_only else term_seconds)
+    deadline = term_deadline + kill_seconds
+    pending = dict(processes)
+    groups = set(pending)
+    errors = set()
+
+    def refresh():
+        for name, proc in list(pending.items()):
+            reaped = False
+            try:
+                reaped = proc.poll() is not None
+            except Exception as error:
+                errors.add(f"{name}: poll: {error}")
+            if name in groups:
+                try:
+                    signal_group(proc.pid, 0)
+                except ProcessLookupError:
+                    # Once the original group is absent, never signal this
+                    # numeric PGID again (it may eventually be reused).
+                    groups.discard(name)
+                except Exception as error:
+                    errors.add(f"{name}: group probe: {error}")
+            if reaped and name not in groups:
+                del pending[name]
+                if on_stopped is not None:
+                    on_stopped(proc)
 
     def send(sig):
-        for proc in pending.values():
+        for name, proc in pending.items():
+            if name not in groups:
+                continue
             try:
                 signal_group(proc.pid, sig)
             except ProcessLookupError:
-                pass
+                groups.discard(name)
+            except Exception as error:
+                errors.add(f"{name}: {signal.Signals(sig).name}: {error}")
 
-    def drain(seconds):
-        deadline = clock() + seconds
+    def drain(until):
         while pending:
-            for name, proc in list(pending.items()):
-                if proc.poll() is not None:
-                    del pending[name]
-            remaining = deadline - clock()
+            refresh()
+            remaining = until - clock()
             if not pending or remaining <= 0:
                 return
             sleep(min(0.1, remaining))
 
-    send(signal.SIGTERM)
-    drain(term_seconds)
-    if pending:
+    refresh()
+    escalated = []
+    if not kill_only:
+        send(signal.SIGTERM)
+        drain(term_deadline)
         escalated = list(pending)
+    if pending:
+        # Signal every remaining group before polling any leader again.
         send(signal.SIGKILL)
-        drain(kill_seconds)
-        raise RuntimeError(f"Unclean client shutdown: {escalated}; still active: {list(pending)}")
+        drain(deadline)
+    if escalated or pending or errors:
+        raise RuntimeError(f"Unclean process shutdown: escalated={escalated}; "
+                           f"still active: {list(pending)}; errors: {sorted(errors)}")

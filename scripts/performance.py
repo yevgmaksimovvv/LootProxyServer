@@ -1,5 +1,6 @@
 """Isolated paired Paper benchmark. Run after the ordinary smoke test on Linux CI."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -8,7 +9,6 @@ import pathlib
 import random
 import re
 import shutil
-import signal
 import statistics
 import subprocess
 import threading
@@ -31,7 +31,7 @@ EXTRA_TABLES = 1536
 SEED = 10
 SNAPSHOT = r"Native ALI snapshot ready: (\d+) compressed bytes, (\d+) chunks, (\d+) ms"
 COMPLETE = r"PERF COMPLETE (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) (\d+)"
-children = []
+children = {}
 results = []
 network = {}
 
@@ -82,7 +82,7 @@ def launch(cmd, cwd, log, env=None):
     with log.open("wb") as stream:
         process = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=stream,
                                    stderr=subprocess.STDOUT, start_new_session=True, env=env)
-    children.append(process)
+    children[process] = log.name
     return process
 
 
@@ -98,21 +98,41 @@ def await_log(process, log, pattern, seconds=120, offset=0, *, deadline=None):
         return match
 
 
+def stop_owned_groups(processes=None, **options):
+    if processes is None:
+        processes = [(f"{label} (pgid={proc.pid})", proc)
+                     for proc, label in reversed(list(children.items()))]
+    stop_groups(processes, on_stopped=children.pop, **options)
+
+
 def stop(process, server=False):
+    if not server:
+        stop_owned_groups([(children[process], process)])
+        return
     if process.poll() is None:
-        if server:
-            process.stdin.write(b"stop\n")
-            process.stdin.flush()
-        else:
-            os.killpg(process.pid, signal.SIGTERM)
+        process.stdin.write(b"stop\n")
+        process.stdin.flush()
         try:
-            process.wait(timeout=45 if server else 15)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=10)
-            raise RuntimeError("Process failed to stop cleanly")
-    if server and process.returncode:
+            process.wait(timeout=45)
+        except subprocess.TimeoutExpired as error:
+            # The outer fallback will kill all remaining owned groups together.
+            raise RuntimeError("Paper failed to stop cleanly") from error
+    stop_owned_groups([(children[process], process)])
+    if process.returncode:
         raise RuntimeError(f"Paper exited {process.returncode}")
+
+
+@contextmanager
+def measurement_evidence(event, monitor, ticks_path, destination):
+    try:
+        yield
+    finally:
+        try:
+            event.set()
+            monitor.join(timeout=3)
+        finally:
+            if ticks_path.exists():
+                shutil.copy2(ticks_path, destination)
 
 
 def monitor_rss(process, destination, stop_event):
@@ -171,7 +191,7 @@ def start_server(directory, label, enabled):
     log = OUT / (label + ".log")
     process_start = now()
     proc = launch_paper(paper, directory, log, JAVA_FLAGS, fixture.agent if enabled else None)
-    children.append(proc)
+    children[proc] = log.name
     return proc, log, process_start
 
 
@@ -344,7 +364,8 @@ def run_trial(template, label, enabled, with_clients=False):
     monitor.start()
     clients = []
     phases = {}
-    try:
+    with measurement_evidence(event, monitor, directory / "performance-ticks.tsv",
+                              OUT / (label + "-ticks.tsv")):
         with journal.phase("paper-startup", trial=label, enabled=enabled) as record:
             startup, version, snapshot, ready = wait_ready(proc, log, enabled)
             record["snapshot_bytes_chunks_ms"] = snapshot
@@ -378,16 +399,8 @@ def run_trial(template, label, enabled, with_clients=False):
                 phases["two_transfers"] = transfers(clients, "overlap", log, ready_since)
             time.sleep(2)
         with journal.phase("trial-cleanup", trial=label):
-            stop_groups([(project.name, client) for client, _, project in clients])
-            clients.clear()
+            stop_owned_groups([(project.name, client) for client, _, project in clients])
             stop(proc, server=True)
-    finally:
-        event.set()
-        monitor.join(timeout=3)
-        stop_groups([(project.name, client) for client, _, project in clients])
-        ticks_path = directory / "performance-ticks.tsv"
-        if ticks_path.exists():
-            shutil.copy2(ticks_path, OUT / (label + "-ticks.tsv"))
     ticks = read_ticks(OUT / (label + "-ticks.tsv"))
     rss = [list(map(int, line.split("\t"))) for line in rss_path.read_text().splitlines()]
     first_tick = next(row[0] for row in ticks if row[0] >= startup)
@@ -549,7 +562,8 @@ def run_concurrency(count, candidate):
     monitor.start()
     clients = []
     bounds = {}
-    try:
+    with measurement_evidence(event, monitor, fixture.server / "performance-ticks.tsv",
+                              OUT / "concurrency-ticks.tsv"):
         _, _, snapshot, _ = wait_ready(proc, log, True)
         with journal.phase("client-launch-wave", clients=count, deadline_seconds=240):
             deadline = time.monotonic() + 240
@@ -587,18 +601,8 @@ def run_concurrency(count, candidate):
             save("concurrency.json", evidence)
             with journal.phase("disconnect-wave", wave=phase, clients=count):
                 disconnect_wave(proc, log, clients, phase)
-        stop_groups([(project.name, client) for client, _, project in clients])
-        clients.clear()
+        stop_owned_groups([(project.name, client) for client, _, project in clients])
         stop(proc, server=True)
-    finally:
-        event.set()
-        monitor.join(timeout=3)
-        stop_groups([(project.name, client) for client, _, project in clients])
-        if proc.poll() is None:
-            stop(proc, server=True)
-        ticks_path = fixture.server / "performance-ticks.tsv"
-        if ticks_path.exists():
-            shutil.copy2(ticks_path, OUT / "concurrency-ticks.tsv")
     ticks = read_ticks(OUT / "concurrency-ticks.tsv")
     rss = [list(map(int, line.split("\t"))) for line in rss_path.read_text().splitlines()]
     evidence["peak_heap_bytes"] = max(r[3] for r in ticks)
@@ -671,13 +675,7 @@ def main():
             report()
     finally:
         with journal.phase("final-cleanup"):
-            for child in reversed(children):
-                if child.poll() is None:
-                    try:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    child.wait(timeout=10)
+            stop_owned_groups(kill_only=True)
         # Retain owned client directories for failure diagnostics. The next run
         # validates their ownership before replacing them.
 

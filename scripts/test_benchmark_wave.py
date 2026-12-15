@@ -1,6 +1,9 @@
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
+import signal
+import subprocess
 
 import performance
 
@@ -104,9 +107,14 @@ class WaveTests(unittest.TestCase):
                 return 0 if self.stopped else None
         a, b = Process(10), Process(20)
         def kill(pid, sig):
+            process = a if pid == 10 else b
+            if sig == 0:
+                if process.stopped:
+                    raise ProcessLookupError(pid)
+                return
             events.append((pid, sig, clock[0]))
             if sig == signal.SIGKILL:
-                (a if pid == 10 else b).stopped = True
+                process.stopped = True
         def sleep(seconds):
             clock[0] += seconds
             if clock[0] >= 0.5:
@@ -117,6 +125,118 @@ class WaveTests(unittest.TestCase):
         self.assertEqual(events[:2], [(10, signal.SIGTERM, 0), (20, signal.SIGTERM, 0)])
         self.assertEqual(events[2], (20, signal.SIGKILL, 1))
         self.assertLessEqual(clock[0], 2)
+
+
+    def test_exited_wrapper_does_not_hide_live_group_members(self):
+        class Wrapper(Alive):
+            pid = 10
+            returncode = 0
+
+        clock = [0.0]
+        signals = []
+        active = {10}
+
+        def kill(pid, sig):
+            if pid not in active:
+                raise ProcessLookupError(pid)
+            if sig:
+                signals.append(sig)
+            if sig == signal.SIGKILL:
+                active.remove(pid)
+
+        with self.assertRaisesRegex(RuntimeError, "wrapper"):
+            performance.stop_groups([("wrapper", Wrapper())], 1, 1,
+                                    clock=lambda: clock[0],
+                                    sleep=lambda delay: clock.__setitem__(0, clock[0] + delay),
+                                    signal_group=kill)
+        self.assertEqual(signals, [signal.SIGTERM, signal.SIGKILL])
+        self.assertFalse(active)
+
+    def test_final_cleanup_signals_all_groups_despite_stalled_child_and_signal_error(self):
+        class Process(Alive):
+            def __init__(self, pid):
+                self.pid = pid
+
+            def wait(self, timeout):
+                raise subprocess.TimeoutExpired("child", timeout)
+
+        stalled, denied, paper, wrapper = (Process(pid) for pid in (10, 20, 30, 40))
+        wrapper.returncode = 0
+        registered = {stalled: "stalled", denied: "denied", paper: "Paper", wrapper: "wrapper"}
+        active = {p.pid: p for p in registered}
+        events = []
+        clock = [0.0]
+
+        def kill(pid, sig):
+            if pid not in active:
+                raise ProcessLookupError(pid)
+            if sig == 0:
+                return
+            events.append((pid, sig, clock[0]))
+            if pid == 20:
+                raise PermissionError("signal denied")
+            if pid in (30, 40):
+                active.pop(pid).returncode = -sig
+
+        with patch.object(performance, "children", registered):
+            with self.assertRaises(RuntimeError) as error:
+                performance.stop_owned_groups(kill_only=True, kill_seconds=1,
+                                              clock=lambda: clock[0],
+                                              sleep=lambda delay: clock.__setitem__(0, clock[0] + delay),
+                                              signal_group=kill)
+            self.assertEqual(set(registered), {stalled, denied})
+        self.assertEqual(set(events), {(pid, signal.SIGKILL, 0.0) for pid in (10, 20, 30, 40)})
+        self.assertEqual(clock[0], 1)
+        self.assertIn("stalled", str(error.exception))
+        self.assertIn("denied", str(error.exception))
+        self.assertIn("signal denied", str(error.exception))
+        self.assertNotIn("Paper", str(error.exception))
+        self.assertNotIn("wrapper", str(error.exception))
+
+    def test_poll_error_does_not_prevent_other_groups_being_killed(self):
+        class Broken(Alive):
+            pid = 10
+
+            def poll(self):
+                raise OSError("poll failed")
+
+        class Paper(Alive):
+            pid = 20
+
+        paper = Paper()
+        signals = []
+        clock = [0.0]
+
+        def kill(pid, sig):
+            if pid == 20 and paper.returncode is not None:
+                raise ProcessLookupError(pid)
+            if sig:
+                signals.append((pid, sig))
+                if pid == 20:
+                    paper.returncode = -sig
+
+        with self.assertRaisesRegex(RuntimeError, "poll failed"):
+            performance.stop_groups([("broken", Broken()), ("Paper", paper)], kill_only=True,
+                                    kill_seconds=1, clock=lambda: clock[0],
+                                    sleep=lambda delay: clock.__setitem__(0, clock[0] + delay),
+                                    signal_group=kill)
+        self.assertEqual(signals, [(10, signal.SIGKILL), (20, signal.SIGKILL)])
+        self.assertEqual(paper.returncode, -signal.SIGKILL)
+        self.assertEqual(clock[0], 1)
+
+    def test_raw_ticks_are_preserved_when_cleanup_raises(self):
+        import threading
+        with tempfile.TemporaryDirectory() as directory:
+            source, destination = (Path(directory) / name for name in ("ticks", "evidence"))
+            source.write_bytes(b"123\t1\t2.0\t3\t0\n")
+            event = threading.Event()
+            monitor = threading.Thread(target=event.wait, daemon=True)
+            monitor.start()
+            with self.assertRaisesRegex(RuntimeError, "cleanup failed"):
+                with performance.measurement_evidence(event, monitor, source, destination):
+                    raise RuntimeError("cleanup failed")
+            self.assertEqual(destination.read_bytes(), source.read_bytes())
+            self.assertFalse(monitor.is_alive())
 
 
 if __name__ == "__main__":

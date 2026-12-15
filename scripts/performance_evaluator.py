@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 import re
 import statistics
@@ -151,40 +152,175 @@ def evaluate(trials, network, environment, paper, candidate):
             paired[name] = {"baseline": baseline, "enabled": enabled, "deltas": deltas,
                             "median_delta": statistics.median(deltas),
                             "baseline_range": max(baseline) - min(baseline)}
-        # Operational limit derived from the upstream 30-second request window.
-        if any(t["seconds"] >= 30 or t["attempts"] != 1 for t in transfers):
-            return {"status": "regression", "reason": "Transfer exhausted the first 30-second request window",
-                    "paired": paired, "transfers": transfers}
+        # Assess every hard limit even when another operational check failed.
+        # In particular, saturated baseline data cannot confirm a bridge regression.
+        transfer_failed = any(t["seconds"] >= 30 or t["attempts"] != 1 for t in transfers)
         report = {"paired": paired, "transfers": transfers, "timeout_margin_seconds":
                   30 - max(t["seconds"] for t in transfers)}
-        # 20 TPS implies 50ms per tick. A slow baseline is not evidence of bridge regression.
-        tick_budget = 50
         steady = paired["steady_p95_mspt"]
-        if statistics.median(steady["baseline"]) >= tick_budget:
-            return {**report, "status": "inconclusive", "reason": "Baseline exhausted the 50ms tick budget"}
-        if statistics.median(steady["enabled"]) >= tick_budget:
-            return {**report, "status": "regression", "reason": "Enabled median p95 MSPT exhausted the 50ms tick budget"}
+        baseline_saturated = statistics.median(steady["baseline"]) >= 50
+        enabled_saturated = statistics.median(steady["enabled"]) >= 50
+        failures = []
+        if transfer_failed:
+            failures.append("Transfer exhausted the first 30-second request window")
+        if baseline_saturated:
+            failures.append("Baseline exhausted the 50ms tick budget")
+        elif enabled_saturated:
+            failures.append("Enabled median p95 MSPT exhausted the 50ms tick budget")
+        if failures:
+            reason = "; ".join(failures)
+            return {**report, "status": "inconclusive" if baseline_saturated and not transfer_failed else "regression",
+                    "reason": reason, "operational": {"status": "fail", "reason": reason}}
         return {**report, "status": "inconclusive",
-                "reason": "Operational limits satisfied; historical calibration deferred to #16"}
+                "reason": "Operational limits satisfied; historical calibration deferred to #16",
+                "operational": {"status": "pass", "reason": "Operational limits satisfied"}}
     except (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError) as error:
+        return {"status": "invalid", "reason": str(error),
+                "operational": {"status": "invalid", "reason": str(error)}}
+
+
+STATISTICAL_OUTCOMES = {"pass", "regression", "noisy", "uncalibrated"}
+
+
+def gate_pair(result, require_calibrated=False):
+    """Hosted gates require operational PASS; strict gates require both PASS."""
+    if not isinstance(result, dict):
+        return False
+    operational = result.get("operational")
+    statistical = result.get("statistical")
+    if not isinstance(operational, dict) or not isinstance(statistical, dict):
+        return False
+    operational = operational.get("status")
+    statistical = statistical.get("status")
+    if not isinstance(statistical, str):
+        return False
+    return (operational == "pass" and statistical in STATISTICAL_OUTCOMES
+            and (not require_calibrated or statistical == "pass"))
+
+
+def split_evaluation(raw, environment, budget=None):
+    """Keep calibration diagnostics separate from the hard operational decision."""
+    operational = raw["operational"]
+    if operational["status"] == "invalid":
+        statistical = {"status": "invalid", "reason": "Invalid measurement evidence"}
+    elif budget is None:
+        statistical = {"status": "uncalibrated", "reason": "No historical budget supplied"}
+    else:
+        from performance_budget import apply_budget
+        # The historical comparator consumes valid paired measurements even
+        # when a separate operational limit failed. Never replace that failure.
+        calibrated = apply_budget({**raw, "status": "inconclusive"}, environment, budget)
+        statistical = {key: value for key, value in calibrated.items()
+                       if key in {"status", "reason", "runner_identity", "budget_schema",
+                                  "historical_runs", "thresholds", "noisy_metrics", "regression_metrics"}}
+    result = {key: value for key, value in raw.items() if key not in {"status", "reason"}}
+    result["statistical"] = statistical
+    return finalize_pair(result)
+
+
+def finalize_pair(result):
+    operational = result["operational"]
+    statistical = result["statistical"]
+    if operational["status"] == "invalid" or statistical["status"] == "invalid":
+        result.update(status="invalid", reason=(operational["reason"] if operational["status"] == "invalid"
+                                                else statistical["reason"]))
+    else:
+        result.update(status="operational-pass" if gate_pair(result) else "failed",
+                      reason=operational["reason"])
+    return result
+
+
+def evaluate_pair(trials, network, environment, paper, candidate, budget=None):
+    return {**split_evaluation(evaluate(trials, network, environment, paper, candidate),
+                               environment, budget), "candidate": candidate}
+
+
+def read(root, name):
+    return json.loads((root / name).read_text(encoding="utf-8"))
+
+
+def harness_outcome(root):
+    """Require independent exit evidence and a completed final-cleanup phase."""
+    try:
+        exit_code = (root / "harness-exit-code.txt").read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"[0-9]+", exit_code):
+            raise ValueError("Malformed harness exit code")
+        if int(exit_code) != 0:
+            return {"status": "fail", "reason": f"Harness exited {exit_code}"}
+        phases = read(root, "phases.json")
+        if (not isinstance(phases, list) or not phases
+                or any(not isinstance(phase, dict) or not isinstance(phase.get("phase"), str)
+                       or phase.get("status") not in {"success", "failed", "cancelled", "running"}
+                       for phase in phases)):
+            raise ValueError("Missing or malformed phase evidence")
+        cleanups = [phase for phase in phases if phase["phase"] == "final-cleanup"]
+        if len(cleanups) != 1 or phases[-1]["phase"] != "final-cleanup":
+            raise ValueError("Missing or misplaced final-cleanup evidence")
+        failures = [phase["phase"] for phase in phases if phase["status"] != "success"]
+        if failures:
+            return {"status": "fail", "reason": f"Unsuccessful harness phases: {failures}"}
+        return {"status": "pass", "reason": "Harness and final cleanup completed"}
+    except (OSError, ValueError, TypeError) as error:
         return {"status": "invalid", "reason": str(error)}
+
+
+def invalid_pair(reason, candidate):
+    return {"status": "invalid", "reason": reason, "candidate": candidate,
+            "operational": {"status": "invalid", "reason": reason},
+            "statistical": {"status": "invalid", "reason": "Invalid measurement evidence"}}
+
+
+def load_pair(root, candidate, budget=None):
+    try:
+        data = [read(root, name) for name in
+                ("trials.json", "network.json", "environment.json", "paper-build.json")]
+        result = evaluate_pair(*data, candidate, budget)
+    except (OSError, ValueError) as error:
+        result = invalid_pair(str(error), candidate)
+    harness = harness_outcome(root)
+    result["harness"] = harness
+    if harness["status"] != "pass":
+        prior = result["operational"]
+        result["operational"] = {
+            "status": "invalid" if "invalid" in (prior["status"], harness["status"]) else "fail",
+            "reason": prior["reason"] + "; " + harness["reason"]}
+    return finalize_pair(result)
+
+
+def publish_evaluation(root, filename, result):
+    encoded = json.dumps(result, indent=2, allow_nan=False)
+    print(encoded)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / filename).write_text(encoded + "\n", encoding="utf-8")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        operational = result.get("operational", {"status": result["status"],
+                                                "reason": result.get("reason", "")})
+        statistical = result.get("statistical")
+        with open(summary, "a", encoding="utf-8") as stream:
+            print("### Benchmark evidence", file=stream)
+            print(f"- Operational: **{operational['status'].upper()}** — {operational['reason']}", file=stream)
+            if statistical is not None:
+                print(f"- Statistical: **{statistical['status'].upper()}** — {statistical['reason']}", file=stream)
+                print(f"- Noisy metrics: {statistical.get('noisy_metrics', [])}", file=stream)
+                print(f"- Apparent regression metrics: {statistical.get('regression_metrics', [])}", file=stream)
+                print("- Hosted statistical results are diagnostic, not release certification.", file=stream)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--candidate-sha", required=True)
+    parser.add_argument("--budget", type=Path)
+    parser.add_argument("--require-calibrated", action="store_true")
     args = parser.parse_args()
     try:
-        data = [json.loads((args.results / name).read_text(encoding="utf-8"))
-                for name in ("trials.json", "network.json", "environment.json", "paper-build.json")]
-        result = evaluate(*data, args.candidate_sha)
+        budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
+        result = load_pair(args.results, args.candidate_sha, budget)
     except (OSError, ValueError) as error:
-        result = {"status": "invalid", "reason": str(error)}
-    encoded = json.dumps(result, indent=2, allow_nan=False)
-    print(encoded)
-    (args.results / "evaluation.json").write_text(encoded + "\n", encoding="utf-8")
-    if result["status"] in {"invalid", "regression"}:
+        result = invalid_pair(str(error), args.candidate_sha)
+    publish_evaluation(args.results, "evaluation.json", result)
+    if not gate_pair(result, args.require_calibrated):
         raise SystemExit(1)
 
 

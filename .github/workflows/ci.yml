@@ -153,40 +153,5 @@ jobs:
           export JOB_RESULTS="$(python3 -c 'import json, os; print(json.dumps({k: v["result"] for k, v in json.loads(os.environ["JOB_RESULTS"]).items()}))')"
           python3 scripts/ci_policy.py gate
 
-  release:
-    # The full gate permits the intentionally skipped docs ancestor.
-    if: >-
-      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          needs.changes.result == 'success' && needs.build.result == 'success' &&
-          needs.fast-gate.result == 'success' }}
-    needs: [changes, build, fast-gate]
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.changes.outputs.candidate_sha }}
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: LootProxyServer-build
-          path: .
-
-      - name: Verify release artifact for candidate SHA
-        env:
-          CANDIDATE_SHA: ${{ needs.changes.outputs.candidate_sha }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
-
-      - name: Publish release candidate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CANDIDATE_SHA: ${{ needs.changes.outputs.candidate_sha }}
-        run: |
-          set -euo pipefail
-          version="$(sed -n 's/^releaseVersion=//p' native/gradle.properties)"
-          python3 scripts/release_candidate.py --version "$version" --candidate "$CANDIDATE_SHA" --repo "$GITHUB_REPOSITORY"
+  # Release publication is exclusively handled by performance-certification.yml.
+  # Hosted operational PASS does not certify performance.

@@ -33,6 +33,14 @@ public final class SmokeFixture extends JavaPlugin {
         try {
             String command = Files.readString(COMMAND).strip();
             Files.delete(COMMAND);
+            if (command.startsWith("perf-disconnect:")) {
+                int count = Integer.parseInt(command.substring("perf-disconnect:".length()));
+                if (performance == null || count < 1 || count > 10 || getServer().getOnlinePlayers().size() != count)
+                    throw new IllegalStateException("Unexpected performance client count");
+                List.copyOf(getServer().getOnlinePlayers()).forEach(player -> player.kickPlayer("Performance phase complete"));
+                getLogger().info("PERF DISCONNECTED " + count);
+                return;
+            }
             switch (command) {
                 case "disconnect" -> {
                     if (getServer().getOnlinePlayers().size() != 1)

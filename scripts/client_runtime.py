@@ -1,4 +1,7 @@
 """Resolve the real Loom launch inputs before starting a client in offline Gradle mode."""
+import json
+import os
+from pathlib import Path
 import re
 import subprocess
 import time
@@ -22,8 +25,9 @@ def retry_delay(output, attempt):
     return delay if 0 <= delay <= 30 else None
 
 
-def prepare_client(project, username=None, no_daemon=False):
-    command = ["gradle", "-p", str(project), "prepareClientRuntime", "--dependency-verification", "strict", "--build-cache",
+def prepare_client(project, username=None, no_daemon=False, benchmark=False):
+    task = "exportBenchmarkRuntime" if benchmark else "prepareClientRuntime"
+    command = ["gradle", "-p", str(project), task, "--dependency-verification", "strict", "--build-cache",
                "--stacktrace", "--info", "--console=plain"]
     if username:
         command.append("-PbenchmarkUsername=" + username)
@@ -49,3 +53,65 @@ def prepare_client(project, username=None, no_daemon=False):
             raise subprocess.CalledProcessError(result.returncode, command, output=result.stdout)
         print(f"CLIENT PREPARE transient repository response; retry after {delay}s", flush=True)
         time.sleep(delay)
+
+BENCHMARK_USERNAME = "LootProxyBenchmark"
+
+
+def load_benchmark_runtime(path):
+    """Read the launch graph exported from the pinned Loom JavaExec task."""
+    value = json.loads(path.read_text(encoding="utf-8"))
+    fields = {"java", "jvm_args", "classpath", "main_class", "program_args", "environment"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise ValueError("Invalid benchmark launch manifest")
+    java = value["java"]
+    if not isinstance(java, str) or not Path(java).is_absolute() or not Path(java).is_file():
+        raise ValueError("Missing Java launcher")
+    for field in ("jvm_args", "classpath", "program_args"):
+        if not isinstance(value[field], list) or not all(isinstance(item, str) and "\0" not in item
+                                                          for item in value[field]):
+            raise ValueError("Invalid launch argument list: " + field)
+    if not value["classpath"] or any(not Path(item).is_absolute() or not Path(item).exists()
+                                     for item in value["classpath"]):
+        raise ValueError("Missing prepared client classpath")
+    if value["main_class"] != "net.fabricmc.devlaunchinjector.Main":
+        raise ValueError("Unexpected Fabric development launcher")
+    if not isinstance(value["environment"], dict) or not all(
+            isinstance(key, str) and isinstance(item, str) for key, item in value["environment"].items()):
+        raise ValueError("Invalid launch environment")
+    return value
+
+
+def benchmark_command(runtime, username, game_dir):
+    """Use one immutable launch graph with a different username and game directory per JVM."""
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,16}", username) or not game_dir.is_dir():
+        raise ValueError("Invalid benchmark client identity or game directory")
+    args = list(runtime["program_args"])
+
+    def replace(name, value, expected=None):
+        positions = [i for i, arg in enumerate(args) if arg == name]
+        if any(arg.startswith(name + "=") for arg in args) or len(positions) > 1:
+            raise ValueError("Ambiguous benchmark launch argument: " + name)
+        if positions:
+            index = positions[0] + 1
+            if index >= len(args) or args[index].startswith("--") or (expected is not None and args[index] != expected):
+                raise ValueError("Unexpected benchmark launch argument: " + name)
+            args[index] = value
+        elif expected is not None:
+            raise ValueError("Missing benchmark username argument")
+        else:
+            args.extend((name, value))
+
+    replace("--username", username, BENCHMARK_USERNAME)
+    replace("--gameDir", str(game_dir.resolve()))
+    jvm_args = list(runtime["jvm_args"])
+    native_property = "-Dorg.lwjgl.system.SharedLibraryExtractPath="
+    if any(arg == native_property[:-1] or arg.startswith(native_property) for arg in jvm_args):
+        raise ValueError("Prepared launcher already overrides the LWJGL native extraction path")
+    if any(arg.startswith("-Duser.dir=") for arg in jvm_args):
+        raise ValueError("Prepared launcher overrides the game working directory")
+    # LWJGL 3.4.3 extracts natives before taking its file lock. Concurrent JVMs
+    # must not share the default temporary extraction directory.
+    native_dir = game_dir.resolve() / ".lwjgl-natives"
+    jvm_args.append(native_property + str(native_dir))
+    return [runtime["java"], *jvm_args, "-cp", os.pathsep.join(runtime["classpath"]),
+            runtime["main_class"], *args]

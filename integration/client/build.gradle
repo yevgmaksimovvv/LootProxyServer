@@ -38,6 +38,31 @@ tasks.register('prepareClientRuntime') {
     }
 }
 
+// Export the actual resolved Loom launch graph once. Inherited process
+// environment is intentionally not serialized; only explicit run overrides are.
+tasks.register('exportBenchmarkRuntime') {
+    dependsOn 'prepareClientRuntime'
+    doLast {
+        def launch = tasks.named('runClient').get()
+        def args = new ArrayList(launch.args ?: [])
+        launch.argumentProviders.each { provider -> args.addAll(provider.asArguments()) }
+        def overrides = loom.runs.named('client').get().environmentVariables.collectEntries { key, value ->
+            [(key): value.toString()]
+        }
+        def manifest = [
+            java: launch.javaLauncher.get().executablePath.asFile.absolutePath,
+            jvm_args: launch.allJvmArgs,
+            classpath: launch.classpath.files.collect { it.absolutePath },
+            main_class: launch.mainClass.get(),
+            program_args: args,
+            environment: overrides
+        ]
+        def output = layout.buildDirectory.file('benchmark-launch.json').get().asFile
+        output.parentFile.mkdirs()
+        output.text = groovy.json.JsonOutput.toJson(manifest)
+    }
+}
+
 configurations.matching { it.canBeResolved && it.name in ['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath', 'cpd'] }.all {
     resolutionStrategy.activateDependencyLocking()
 }

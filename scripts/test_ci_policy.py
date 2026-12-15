@@ -96,7 +96,9 @@ class ReleaseGateTests(unittest.TestCase):
     def test_release_condition(self):
         # Exercise the actual workflow guard with the documented default
         # success() check, including the intentionally skipped docs ancestor.
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        self.assertNotIn("\n  release:\n", (root / "ci.yml").read_text())
+        workflow = (root / "performance-certification.yml").read_text()
         job = workflow.split("\n  release:\n", 1)[1]
         match = re.search(r"(?m)^    if: (.+)((?:\n      [^\n]+)*)", job)
         condition = match.group(1)
@@ -105,10 +107,13 @@ class ReleaseGateTests(unittest.TestCase):
         if condition.startswith("${{") and condition.endswith("}}"):
             condition = condition[3:-2].strip()
         terms = [term.strip() for term in condition.split("&&")]
-        self.assertRegex(job, r"(?m)^    needs: \[changes, build, fast-gate\]$")
+        dependencies = ("preflight", "build", "prepare-runtime", "integration-happy-path",
+                        "integration-failure-recovery", "operational", "certification")
+        self.assertIn("needs: [" + ", ".join(dependencies) + "]", job)
 
-        def eligible(event, ref, results, cancelled):
+        def eligible(event, ref, results, cancelled, publish="true"):
             context = {"github.event_name": event, "github.ref": ref,
+                       "github.event.inputs.publish": publish,
                        **{f"needs.{key}.result": value for key, value in results.items()}}
             # In full-scope CI, docs is skipped, so implicit success() is false.
             if "!cancelled()" not in terms:
@@ -124,15 +129,17 @@ class ReleaseGateTests(unittest.TestCase):
                         return False
             return True
 
-        good = dict.fromkeys(("changes", "build", "fast-gate"), "success")
-        self.assertTrue(eligible("push", "refs/heads/main", good, False))
+        good = dict.fromkeys(dependencies, "success")
+        self.assertTrue(eligible("workflow_dispatch", "refs/heads/main", good, False))
+        self.assertFalse(eligible("push", "refs/heads/main", good, False))
         self.assertFalse(eligible("pull_request", "refs/heads/main", good, False))
-        self.assertFalse(eligible("push", "refs/heads/other", good, False))
-        self.assertFalse(eligible("push", "refs/heads/main", good, True))
+        self.assertFalse(eligible("workflow_dispatch", "refs/heads/other", good, False))
+        self.assertFalse(eligible("workflow_dispatch", "refs/heads/main", good, True))
+        self.assertFalse(eligible("workflow_dispatch", "refs/heads/main", good, False, "false"))
         for dependency in good:
             for status in ("failure", "cancelled", "skipped"):
                 with self.subTest(dependency=dependency, status=status):
-                    self.assertFalse(eligible("push", "refs/heads/main",
+                    self.assertFalse(eligible("workflow_dispatch", "refs/heads/main",
                                               {**good, dependency: status}, False))
 
 

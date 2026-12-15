@@ -1,0 +1,140 @@
+name: Controlled performance certification
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact current main SHA to validate and certify.
+        required: true
+        type: string
+      publish:
+        description: Publish a new version only after all checks and certification pass.
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lootproxy-controlled-certification
+  queue: max
+
+jobs:
+  preflight:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Require explicit trusted main candidate
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          SELECTED_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test "$SELECTED_REF" = refs/heads/main
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$CANDIDATE_SHA" = "$GITHUB_SHA"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+
+      - name: Require approved runner and reviewed controlled references
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          APPROVED_RUNNER: ${{ vars.LOOTPROXY_CERTIFICATION_RUNNER }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          python3 scripts/validate_pins.py
+          python3 scripts/performance_certification.py preflight --candidate "$CANDIDATE_SHA" --approved-runner "$APPROVED_RUNNER"
+
+  build:
+    needs: preflight
+    uses: ./.github/workflows/build.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      artifact_name: LootProxyServer-build
+
+  prepare-runtime:
+    needs: preflight
+    uses: ./.github/workflows/runtime.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      artifact_name: LootProxyServer-runtime
+
+  integration-happy-path:
+    needs: [build, prepare-runtime]
+    uses: ./.github/workflows/integration.yml
+    with:
+      candidate_sha: ${{ needs.build.outputs.candidate_sha }}
+      artifact_name: ${{ needs.build.outputs.artifact_name }}
+      runtime_artifact_name: LootProxyServer-runtime
+      scenario: happy-path
+
+  integration-failure-recovery:
+    needs: [build, prepare-runtime]
+    uses: ./.github/workflows/integration.yml
+    with:
+      candidate_sha: ${{ needs.build.outputs.candidate_sha }}
+      artifact_name: ${{ needs.build.outputs.artifact_name }}
+      runtime_artifact_name: LootProxyServer-runtime
+      scenario: failure-recovery
+
+  operational:
+    needs: [build, prepare-runtime]
+    uses: ./.github/workflows/performance-run.yml
+    with:
+      candidate_sha: ${{ needs.build.outputs.candidate_sha }}
+      artifact_name: ${{ needs.build.outputs.artifact_name }}
+      runtime_artifact_name: LootProxyServer-runtime
+
+  certification:
+    needs: [preflight, build, prepare-runtime, integration-happy-path, integration-failure-recovery, operational]
+    uses: ./.github/workflows/performance-run.yml
+    with:
+      certify: true
+      cache_disabled: true
+      candidate_sha: ${{ needs.build.outputs.candidate_sha }}
+      artifact_name: ${{ needs.build.outputs.artifact_name }}
+      runtime_artifact_name: LootProxyServer-runtime
+
+  release:
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+          github.event.inputs.publish == 'true' && needs.preflight.result == 'success' &&
+          needs.build.result == 'success' && needs.prepare-runtime.result == 'success' &&
+          needs.integration-happy-path.result == 'success' && needs.integration-failure-recovery.result == 'success' &&
+          needs.operational.result == 'success' && needs.certification.result == 'success' }}
+    needs: [preflight, build, prepare-runtime, integration-happy-path, integration-failure-recovery, operational, certification]
+    runs-on: ubuntu-26.04
+    environment: performance-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: LootProxyServer-build
+          path: .
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: statistical-certificate
+          path: certification-evidence
+
+      - name: Publish only the operationally validated and certified artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          LOOTPROXY_CERTIFICATION_RUNNER: ${{ vars.LOOTPROXY_CERTIFICATION_RUNNER }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
+          version="$(sed -n 's/^releaseVersion=//p' native/gradle.properties)"
+          python3 scripts/release_candidate.py --version "$version" --candidate "$CANDIDATE_SHA" --repo "$GITHUB_REPOSITORY" --certificate-dir certification-evidence

@@ -46,6 +46,9 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--repo", required=True)
+    parser.add_argument("--certificate-dir", type=Path)
+    parser.add_argument("--approved-runner", default=os.environ.get("LOOTPROXY_CERTIFICATION_RUNNER", ""))
+    parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.candidate) or not re.fullmatch(r"[0-9][A-Za-z0-9.+-]*", args.version):
         raise RuntimeError("Invalid release identity")
@@ -58,6 +61,12 @@ def main():
         return
     if existing is not None:
         raise RuntimeError(f"Release {tag} exists without a resolvable tag")
+    if args.certificate_dir is None:
+        raise RuntimeError("New release requires exact controlled performance certification")
+    from performance_certification import verify_certificate
+    verify_certificate(Path.cwd(), args.certificate_dir,
+                       Path("docs/performance-certification-budget.json"),
+                       args.candidate, args.run_id, args.approved_runner)
     assets = sorted(str(path) for path in Path("dist").iterdir() if path.is_file())
     subprocess.run(["gh", "release", "create", tag, *assets, "--repo", args.repo,
                     "--target", args.candidate, "--prerelease", "--title", f"LootProxyServer {args.version}",

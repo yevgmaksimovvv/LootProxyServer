@@ -227,6 +227,7 @@ jobs:
           pattern: performance-evidence*
           path: matrix-evidence
       - name: Validate complete scenario matrix
+        if: ${{ !cancelled() }}
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           MATRIX_STATUS: ${{ needs.benchmark.result }}

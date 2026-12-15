@@ -152,25 +152,25 @@ def evaluate(trials, network, environment, paper, candidate):
             paired[name] = {"baseline": baseline, "enabled": enabled, "deltas": deltas,
                             "median_delta": statistics.median(deltas),
                             "baseline_range": max(baseline) - min(baseline)}
-        # Operational limit derived from the upstream 30-second request window.
-        if any(t["seconds"] >= 30 or t["attempts"] != 1 for t in transfers):
-            reason = "Transfer exhausted the first 30-second request window"
-            return {"status": "regression", "reason": reason,
-                    "operational": {"status": "fail", "reason": reason},
-                    "paired": paired, "transfers": transfers}
+        # Assess every hard limit even when another operational check failed.
+        # In particular, saturated baseline data cannot confirm a bridge regression.
+        transfer_failed = any(t["seconds"] >= 30 or t["attempts"] != 1 for t in transfers)
         report = {"paired": paired, "transfers": transfers, "timeout_margin_seconds":
                   30 - max(t["seconds"] for t in transfers)}
-        # 20 TPS implies 50ms per tick. A slow baseline is not evidence of bridge regression.
-        tick_budget = 50
         steady = paired["steady_p95_mspt"]
-        if statistics.median(steady["baseline"]) >= tick_budget:
-            reason = "Baseline exhausted the 50ms tick budget"
-            return {**report, "status": "inconclusive", "reason": reason,
-                    "operational": {"status": "fail", "reason": reason}}
-        if statistics.median(steady["enabled"]) >= tick_budget:
-            reason = "Enabled median p95 MSPT exhausted the 50ms tick budget"
-            return {**report, "status": "regression", "reason": reason,
-                    "operational": {"status": "fail", "reason": reason}}
+        baseline_saturated = statistics.median(steady["baseline"]) >= 50
+        enabled_saturated = statistics.median(steady["enabled"]) >= 50
+        failures = []
+        if transfer_failed:
+            failures.append("Transfer exhausted the first 30-second request window")
+        if baseline_saturated:
+            failures.append("Baseline exhausted the 50ms tick budget")
+        elif enabled_saturated:
+            failures.append("Enabled median p95 MSPT exhausted the 50ms tick budget")
+        if failures:
+            reason = "; ".join(failures)
+            return {**report, "status": "inconclusive" if baseline_saturated and not transfer_failed else "regression",
+                    "reason": reason, "operational": {"status": "fail", "reason": reason}}
         return {**report, "status": "inconclusive",
                 "reason": "Operational limits satisfied; historical calibration deferred to #16",
                 "operational": {"status": "pass", "reason": "Operational limits satisfied"}}

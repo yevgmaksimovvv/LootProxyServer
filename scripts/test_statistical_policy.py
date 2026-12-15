@@ -22,6 +22,25 @@ def complete_harness(folder):
     write_json(folder / "phases.json", [{"phase": "final-cleanup", "status": "success"}])
 
 
+def fixture_budget(env, runner_name="controlled-test"):
+    # Independent literal reference series for the constant-noise test fixture.
+    metrics = {name: {"baseline": [base]*3, "enabled": [enabled]*3}
+               for name, base, enabled in (
+                   ("startup_ready_ms", 1000, 1100), ("reload_ready_ms", 500, 600),
+                   ("steady_p95_mspt", 2, 2), ("steady_tps_loss", -20, -20),
+                   ("post_gc_heap_bytes", 10000, 10000), ("post_gc_rss_kib", 1000, 1000),
+                   ("peak_rss_kib", 2000, 2000))}
+    return {"schema": 1, "runner_name": runner_name, "profiles": [
+        {"identity": identity(env), "references": [
+            {"run_id": 1, "candidate": "a"*40, "metrics": metrics},
+            {"run_id": 2, "candidate": "c"*40, "metrics": metrics}]}]}
+
+
+def paired_environment(env):
+    return {**capacity_fixtures.ConcurrencyEvidenceTests().evidence()[1], **env,
+            "concurrency": None, "runner_image": "controlled-image-1"}
+
+
 class PairedPolicyTests(unittest.TestCase):
     def test_operational_pass_without_calibration(self):
         args = paired_fixtures.EvaluatorTests().evidence()
@@ -49,6 +68,22 @@ class PairedPolicyTests(unittest.TestCase):
                 self.assertIn(result["operational"]["status"], ("fail", "invalid"))
                 self.assertFalse(evaluator.gate_pair(result))
                 self.assertFalse(evaluator.gate_pair(result, require_calibrated=True))
+
+    def test_saturated_baseline_with_timeout_is_not_attributable_regression(self):
+        trials, network, env, paper, candidate = paired_fixtures.EvaluatorTests().evidence()
+        env = paired_environment(env)
+        budget = fixture_budget(env)
+        for row in trials:
+            p95 = 60 if row["enabled"] else 50
+            row["windows"]["steady"]["mspt"].update(p95=p95, p99=p95+1, max=p95+2)
+        network["single"]["clients"][0].update(completion_seconds=30, complete_ms=130000)
+        result = evaluator.evaluate_pair(trials, network, env, paper, candidate, budget)
+        self.assertEqual(result["operational"]["status"], "fail")
+        self.assertIn("Transfer exhausted", result["operational"]["reason"])
+        self.assertIn("Baseline exhausted", result["operational"]["reason"])
+        self.assertEqual(result["statistical"]["status"], "noisy")
+        self.assertIn("steady_p95_mspt", result["statistical"]["regression_metrics"])
+        self.assertFalse(evaluator.gate_pair(result))
 
     def test_reported_noise_cases_from_log_values(self):
         # The affected series are copied from attempts 1 and 2 job logs.
@@ -150,6 +185,36 @@ class MatrixPolicyTests(unittest.TestCase):
             self.assertEqual(set(result["concurrency"]), {1, 2, 5, 10})
             self.assertNotEqual(aggregate(root, candidate, require_calibrated=True,
                                           matrix_status="success")["status"], "operational-pass")
+
+    def test_all_statistical_outcomes_keep_complete_operational_matrix_green(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidate = self.matrix(root)
+            paired = root / "paired"
+            env = paired_environment(json.loads((paired / "environment.json").read_text()))
+            budget = fixture_budget(env)
+            original = json.loads((paired / "trials.json").read_text())
+            for expected in ("pass", "noisy", "regression", "uncalibrated"):
+                with self.subTest(statistical=expected):
+                    trials = copy.deepcopy(original)
+                    runner = dict(env)
+                    if expected == "noisy":
+                        trials[0]["process_peak_rss_kib"] += 1
+                    elif expected == "regression":
+                        for row in trials:
+                            if row["enabled"]:
+                                row["startup_ready_ms"] += 1
+                    elif expected == "uncalibrated":
+                        runner["runner_image"] = "unmatched"
+                    write_json(paired / "trials.json", trials)
+                    write_json(paired / "environment.json", runner)
+                    result = aggregate(root, candidate, budget, matrix_status="success")
+                    self.assertEqual(result["status"], "operational-pass")
+                    self.assertEqual(result["operational"]["status"], "pass")
+                    self.assertEqual(result["statistical"]["status"], expected)
+                    strict = aggregate(root, candidate, budget, require_calibrated=True,
+                                       matrix_status="success")
+                    self.assertEqual(strict["status"], "pass" if expected == "pass" else "failed")
 
     def test_failed_cancelled_skipped_or_missing_leg_cannot_pass(self):
         with tempfile.TemporaryDirectory() as directory:

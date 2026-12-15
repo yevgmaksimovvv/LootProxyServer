@@ -5,13 +5,11 @@ import tempfile
 import unittest
 
 from ci_artifact import create_manifest, PINNED_UPSTREAM_REVISION
-from performance_budget import identity
 from performance_certification import configuration, verify_certificate, write_certificate
 from performance_evaluator import load_pair
 import test_ci_artifact as artifact_fixtures
-import test_concurrency_evaluator as capacity_fixtures
 import test_performance_evaluator as paired_fixtures
-from test_statistical_policy import complete_harness, write_json
+from test_statistical_policy import complete_harness, fixture_budget, paired_environment, write_json
 
 
 class CertificationTests(unittest.TestCase):
@@ -34,23 +32,12 @@ class CertificationTests(unittest.TestCase):
             path.write_bytes(relative.encode())
         create_manifest(self.root, self.candidate, PINNED_UPSTREAM_REVISION)
         trials, network, env, paper, _ = paired_fixtures.EvaluatorTests().evidence()
-        env.update(capacity_fixtures.ConcurrencyEvidenceTests().evidence()[1],
-                   concurrency=None, fixture_sha256="c"*64, runner_image="controlled-image-1")
+        env = paired_environment(env)
         for name, value in (("trials.json", trials), ("network.json", network),
                             ("environment.json", env), ("paper-build.json", paper)):
             write_json(self.evidence / name, value)
         complete_harness(self.evidence)
-        # Literal reference series for this synthetic, constant-noise fixture.
-        metrics = {name: {"baseline": [base]*3, "enabled": [enabled]*3}
-                   for name, base, enabled in (
-                       ("startup_ready_ms", 1000, 1100), ("reload_ready_ms", 500, 600),
-                       ("steady_p95_mspt", 2, 2), ("steady_tps_loss", -20, -20),
-                       ("post_gc_heap_bytes", 10000, 10000), ("post_gc_rss_kib", 1000, 1000),
-                       ("peak_rss_kib", 2000, 2000))}
-        self.config = {"schema": 1, "runner_name": self.runner, "profiles": [
-            {"identity": identity(env), "references": [
-                {"run_id": 1, "candidate": "a"*40, "metrics": metrics},
-                {"run_id": 2, "candidate": "c"*40, "metrics": metrics}]}]}
+        self.config = fixture_budget(env, self.runner)
         write_json(self.budget, self.config)
         write_json(self.evidence / "evaluation.json", load_pair(self.evidence, self.candidate, self.config))
 
@@ -113,6 +100,26 @@ class CertificationTests(unittest.TestCase):
         write_json(self.budget, {"schema": 1, "runner_name": None, "profiles": []})
         with self.assertRaisesRegex(RuntimeError, "Certification unavailable"):
             configuration(self.budget, self.runner)
+
+    def test_hosted_cli_passes_noisy_evidence_and_strict_cli_rejects_it(self):
+        import os
+        import subprocess
+        import sys
+        trials = json.loads((self.evidence / "trials.json").read_text())
+        trials[0]["process_peak_rss_kib"] += 1
+        write_json(self.evidence / "trials.json", trials)
+        command = [sys.executable, str(Path(__file__).with_name("performance_evaluator.py")),
+                   "--results", str(self.evidence), "--candidate-sha", self.candidate,
+                   "--budget", str(self.budget)]
+        for strict in (False, True):
+            with self.subTest(strict=strict):
+                run = subprocess.run(command + (["--require-calibrated"] if strict else []),
+                                     capture_output=True, text=True,
+                                     env={**os.environ, "GITHUB_STEP_SUMMARY": ""})
+                self.assertEqual(run.returncode, 1 if strict else 0, run.stdout + run.stderr)
+                result = json.loads((self.evidence / "evaluation.json").read_text())
+                self.assertEqual(result["operational"]["status"], "pass")
+                self.assertEqual(result["statistical"]["status"], "noisy")
 
     def test_tampered_evaluation_or_budget_is_rejected(self):
         self.issue()

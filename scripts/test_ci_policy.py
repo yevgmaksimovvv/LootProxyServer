@@ -75,6 +75,23 @@ class GateTests(unittest.TestCase):
                 validate_docs(root, ["AGENTS.md"])
 
 
+class StatisticalPolicyTests(unittest.TestCase):
+    def test_operational_and_statistical_status_matrix(self):
+        import performance_evaluator
+        gate = getattr(performance_evaluator, "gate_pair", None)
+        self.assertTrue(callable(gate), "Separate operational/statistical gate is required")
+        for operational in ("pass", "fail", "invalid"):
+            for statistical in ("pass", "noisy", "uncalibrated", "regression", "invalid"):
+                with self.subTest(operational=operational, statistical=statistical):
+                    result = {"operational": {"status": operational},
+                              "statistical": {"status": statistical}}
+                    self.assertEqual(gate(result), operational == "pass" and statistical != "invalid")
+                    self.assertEqual(gate(result, require_calibrated=True),
+                                     operational == statistical == "pass")
+        self.assertFalse(gate({}))
+        self.assertFalse(gate({"operational": {"status": "pass"}}))
+
+
 class ReleaseGateTests(unittest.TestCase):
     def test_release_condition(self):
         # Exercise the actual workflow guard with the documented default

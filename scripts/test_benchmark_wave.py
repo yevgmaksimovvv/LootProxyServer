@@ -162,7 +162,7 @@ class WaveTests(unittest.TestCase):
 
         stalled, denied, paper, wrapper = (Process(pid) for pid in (10, 20, 30, 40))
         wrapper.returncode = 0
-        registered = {stalled: "stalled", denied: "denied", paper: "Paper", wrapper: "wrapper"}
+        registered = {wrapper: "wrapper", paper: "Paper", denied: "denied", stalled: "stalled"}
         active = {p.pid: p for p in registered}
         events = []
         clock = [0.0]
@@ -185,7 +185,7 @@ class WaveTests(unittest.TestCase):
                                               sleep=lambda delay: clock.__setitem__(0, clock[0] + delay),
                                               signal_group=kill)
             self.assertEqual(set(registered), {stalled, denied})
-        self.assertEqual(set(events), {(pid, signal.SIGKILL, 0.0) for pid in (10, 20, 30, 40)})
+        self.assertEqual(events, [(pid, signal.SIGKILL, 0.0) for pid in (10, 20, 30, 40)])
         self.assertEqual(clock[0], 1)
         self.assertIn("stalled", str(error.exception))
         self.assertIn("denied", str(error.exception))

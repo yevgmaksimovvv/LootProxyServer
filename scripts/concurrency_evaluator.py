@@ -223,7 +223,7 @@ def main():
                                args.matrix_status)
         else:
             result = load_capacity(args.results, args.candidate_sha, args.count)
-    except (OSError, KeyError, TypeError, ValueError) as error:
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError) as error:
         result = {"status": "invalid", "reason": str(error)}
         if args.aggregate:
             result.update(operational={"status": "invalid", "reason": str(error)},

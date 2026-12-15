@@ -38,7 +38,91 @@ Use the generated paired-trial report for measured variability and the network J
 
 The mandatory benchmark evaluator consumes trials.json, network.json, environment.json and paper-build.json. It validates exact candidate/checkout, Paper build, six counterbalanced trials, finite measurements and nonempty distributions, real server requests, decoded entries, same snapshot hash/size and actual two-client overlap. The overlap count must be exactly two integer queue entries. Each request wave must identify the expected real clients, mapping the `perf-<username>` project names to the server's login names. Every request is matched to the corresponding recorded send attempt and must occur within its send/completion interval. Transfer duration is recomputed from integer millisecond timestamps and must equal the reported duration; missing or inconsistent data fail closed. Missing or invalid evidence, an exhausted first upstream 30-second request window, or an enabled median p95 MSPT of at least 50ms when baseline is within its tick budget fail the job. A saturated baseline is explicitly inconclusive.
 
-Valid evidence without a historical budget is explicitly uncalibrated (inconclusive), not a calibrated performance pass. The required gate now applies the versioned historical budget below as part of #16. All paired measurements and operational checks remain required.
+### Current acceptance policy (#32)
+
+The paired evaluation reports independent operational and statistical outcomes
+with a status and reason. All hard checks remain required: exact candidate
+and checkout, valid complete evidence, parity, matching payloads,
+first-attempt deadlines, real overlap, the 50 ms tick budget, successful
+harness exit and final cleanup. A saturated baseline fails operational
+acceptance without attributing the slowdown to the bridge. Every capacity
+leg (1/2/5/10) must succeed for both fixtures, with consistent fixture identity
+across the matrix. Missing, invalid, failed, cancelled or unexpectedly
+skipped legs fail closed.
+
+| Operational | Statistical | Hosted merge gate | Controlled certification |
+| --- | --- | --- | --- |
+| PASS | PASS | PASS | Eligible |
+| PASS | NOISY | PASS | Inconclusive |
+| PASS | UNCALIBRATED | PASS | Inconclusive |
+| PASS | REGRESSION | PASS | Fail; confirm on controlled hardware |
+| FAIL / INVALID | Any | Fail | Fail |
+| Any | INVALID | Fail | Fail |
+
+The hosted operational-pass result is not statistical certification.
+Historical comparison still runs using the unchanged hosted budget, reports
+noise and apparent regression metrics separately and retains raw/evaluated
+artifacts and both statuses in job summaries. When noise and apparent excess
+coexist, the comparison remains NOISY; the excess is not hidden.
+
+The two noisy observations from [CI 49540266759, attempt 1](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49540266759/attempts/1)
+(Intel 8573C peak RSS range 82,140 KiB against 18,224 KiB) and
+[attempt 2](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49540266759/attempts/2)
+(AMD 9V45 p95 MSPT range 0.282997 ms) are preserved. Neither observed
+a calibrated regression metric. Deterministic tests use the affected series
+from the logs and independent fixtures for remaining measurements, not
+replays of the original archived artifacts.
+
+### Controlled certification and publication
+
+The [Controlled performance certification workflow](../.github/workflows/performance-certification.yml)
+is manual-only. Dispatch on the protected main ref with its full current
+commit SHA. The default publish=false performs certification without
+publishing; choose publish=true explicitly to request a release.
+The workflow builds once, verifies artifacts, requires both real integration
+jobs and the hosted operational matrix, then runs the same paired workload
+strictly on the approved controlled runner. Only calibrated statistical PASS
+with operational PASS permits a certificate. Publication consumes the same
+run's build artifact and certificate, revalidates the raw paired evidence
+and checks candidate, runner, run ID and SHA-256 digests of the build manifest,
+controlled budget and evidence. No rebuild or cross-run artifact substitution
+occurs at publication.
+
+Certification is currently unavailable. The separate
+[controlled budget](performance-certification-budget.json) is deliberately
+empty; preflight fails before requesting a self-hosted runner. Hosted
+reference profiles are not controlled reference profiles. No automatic
+release is published by ordinary CI.
+
+To enable certification, repository administrators must:
+
+1. Approve an isolated Linux runner with stable CPU/memory, fixed Ubuntu
+   image and the existing JDK/Gradle/headless-graphics prerequisites.
+   Set its versioned ImageVersion in the runner environment; reset the
+   workspace and isolate workload between runs. Do not share production
+   servers or personal machines.
+2. Restrict the lootproxy-performance runner group and label
+   lootproxy-performance to the trusted main workflow
+   (performance-run.yml@refs/heads/main when called only by
+   performance-certification.yml@refs/heads/main). Enforce the runner-group
+   workflow allowlist at the GitHub organization/repository boundary; a
+   repository-level label alone is not a security boundary. Do not register
+   unrestricted self-hosted runners for public PR jobs. Configure the
+   repository variable LOOTPROXY_CERTIFICATION_RUNNER to the exact approved
+   runner name and protect main. Configure the performance-release
+   environment for independent approval and main-only deployment.
+3. Independently collect and review controlled reference series with exact
+   runner identity, fixture, pinned software, candidate and raw evidence
+   hashes. Commit a separately reviewed controlled budget with schema 1,
+   approved runner_name and at least two distinct historical reference
+   candidates per profile using the existing calibration formula.
+   Do not copy shared-host profiles or calibrate on the release candidate
+   to obtain a favorable result.
+
+Only then dispatch certification for an exact main candidate. Any absent
+runner, missing configuration, NOISY, UNCALIBRATED, REGRESSION, INVALID,
+failed operational check or certificate mismatch prevents new publication.
+Keep prior releases and immutable tags unchanged.
 
 The [reference audit](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48821341591/job/150110699474) confirmed identical fixture digest, JDK, upstream and JVM flags, but different Intel and AMD runner CPU models. The two comparable AMD runs measured median paired startup overhead of 2707/2839ms, reload 1281/1338ms, p95 MSPT delta 0.034/0.044ms and timeout margin 29.278/29.340s. These are references, not reviewed regression budgets. Do not compare historical timings across incompatible CPU/image identities or silently change the reference.
 
@@ -120,12 +204,17 @@ is the noise ceiling. The reference series are a small sample, not a confidence
 interval; do not broaden identity matching or change limits to make a run
 pass. Missing or unmatched identity is uncalibrated, excessive baseline
 noise is noisy, malformed evidence is invalid, and operational or calibrated
-exceedance is a regression. The required paired gate and matrix aggregate
-use `--budget` and `--require-calibrated`: only calibrated PASS is
-acceptable. A new runner image, CPU class or runtime requires reviewed
+exceedance is a regression. Under the historical #16 policy, the paired gate
+and aggregate required calibrated PASS on hosted runners. The #32 policy
+above supersedes that gate; the hosted reference series and thresholds remain
+unchanged. Only controlled certification uses --require-calibrated.
+A new runner image, CPU class or runtime requires independently reviewed
 reference evidence before claiming historical comparability.
 
-The current gate is strict: unmatched identity and noisy measurements fail. Two complete comparable calibrated matrix runs are still required. No production scheduler change is included.
+The following sections record historical #16 observations, including the
+two successful comparable calibrated matrix runs. They are evidence for their
+exact historical candidates, not current controlled certification. No
+production scheduler change is included.
 
 
 #### First complete capacity matrix

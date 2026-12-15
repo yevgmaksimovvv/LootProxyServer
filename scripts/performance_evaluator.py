@@ -184,8 +184,16 @@ STATISTICAL_OUTCOMES = {"pass", "regression", "noisy", "uncalibrated"}
 
 def gate_pair(result, require_calibrated=False):
     """Hosted gates require operational PASS; strict gates require both PASS."""
-    operational = result.get("operational", {}).get("status")
-    statistical = result.get("statistical", {}).get("status")
+    if not isinstance(result, dict):
+        return False
+    operational = result.get("operational")
+    statistical = result.get("statistical")
+    if not isinstance(operational, dict) or not isinstance(statistical, dict):
+        return False
+    operational = operational.get("status")
+    statistical = statistical.get("status")
+    if not isinstance(statistical, str):
+        return False
     return (operational == "pass" and statistical in STATISTICAL_OUTCOMES
             and (not require_calibrated or statistical == "pass"))
 

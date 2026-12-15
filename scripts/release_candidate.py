@@ -67,7 +67,10 @@ def main():
     verify_certificate(Path.cwd(), args.certificate_dir,
                        Path("docs/performance-certification-budget.json"),
                        args.candidate, args.run_id, args.approved_runner)
-    assets = sorted(str(path) for path in Path("dist").iterdir() if path.is_file())
+    from ci_artifact import expected_artifacts
+    assets = sorted(path for path in expected_artifacts(Path.cwd()) if path.startswith("dist/"))
+    if set(assets) != {str(path) for path in Path("dist").iterdir()}:
+        raise RuntimeError("Distribution contains unverified or missing release assets")
     subprocess.run(["gh", "release", "create", tag, *assets, "--repo", args.repo,
                     "--target", args.candidate, "--prerelease", "--title", f"LootProxyServer {args.version}",
                     "--notes", "Paper 26.3 with ALI 2.7.0 and ACI 1.7.0. See the README for installation."],

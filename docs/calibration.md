@@ -2,6 +2,16 @@
 
 **Blocked.** The [private probe](controlled-runner.md#verified-private-route) verified routing only. The organization route used by the workflows below is unconfigured and the [controlled budget](performance-certification-budget.json) has no approved references. Keep certification disabled until the route, measurements and budget have been reviewed. The offline tests use temporary synthetic data only.
 
+## Private controller evidence
+
+The private controller and the public checkout have separate identities. The controller must verify current protected public main, then stage the clean checkout and its reviewed build in a fresh guest. Keep the public source SHA in `LOOTPROXY_CANDIDATE_SHA` and the controller SHA in GitHub's workflow context. Preserve the actual dispatch payload locally for the collector. Keep credentials, event payloads, private logs and raw measurements out of the public distribution.
+
+For private collection, pass the independently reviewed `--controller-sha` explicitly to both `collect` and `build`. Use the same reviewed controller revision for the two distinct public reference commits. The guest must also pin `LOOTPROXY_CONTROLLER_SHA` and `LOOTPROXY_REVIEWED_SHA`. The admitted workflow sets `LOOTPROXY_VERIFIED_PUBLIC_REPOSITORY_ID` and `LOOTPROXY_VERIFIED_PUBLIC_SHA` after checking the public repository and its protected branch. The collector checks the dispatch, real Git checkout, build manifest, measured environment and replay against these inputs. It records both source and workflow identities in the receipt.
+
+If an aarch64 guest reports a literal dash for its CPU model, independently identify the host processor before every run. Only private collection supports `--approved-host-cpu` on both commands, with a matching `LOOTPROXY_HOST_CPU_MODEL` guest pin. Keep the raw guest observation, the host model and the source of the attestation in the profile. Never override an actual reported CPU. A translated JVM requires a separate image identity and evidence set.
+
+A private draft profile cannot be used by the public certification workflow. A reviewed end-to-end route is required before admitting any such budget. The commands below describe the separate organization workflow.
+
 ## Select the controls before measuring the candidate
 
 1. Confirm the trusted workflow restriction outside the repository and review the identity probe against the approved inventory. Use a fresh, isolated Linux worker without shared caches for each run. Record the approved runner name and versioned image independently of the downloads.

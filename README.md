@@ -34,6 +34,8 @@ Follow the [rc.2 installation, verification and rollback guide](docs/install.md)
 
 On Fabric, use the bundled `AdvancedLootInfo-fabric-26.3-2.7.0.jar` and `AdvancedCoreInfo-fabric-26.3-1.7.0.jar` together with the dependencies in the compatibility table. The same-name ACI 1.7.0 from Modrinth uses a different tooltip format.
 
+For builds from current source, [verify the exact client pair and distribution](docs/distribution.md) before launch. See [server startup and snapshot status](docs/operators.md) for plugin and agent checks, partial data and recovery. The historical rc.2 files predate those checks.
+
 ## Scope
 
 - Vanilla and datapack loot tables, nested references, weighted entries and conditional probabilities are evaluated by ALI.
@@ -51,11 +53,11 @@ Use JDK 25 and Gradle 9.7.1. From the repository root, build the Paper plugin an
 ```sh
 git clone https://github.com/yanny7/AdvancedLootInfo.git upstream
 git -C upstream checkout c8818b43eb006f68c342e40096ff1efa3e120fd9
-gradle -p upstream :aci:common:jar :ali:common:jar -Pneoforge_enabled=false -Pforge_enabled=false
+gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar -Pneoforge_enabled=false -Pforge_enabled=false
 gradle -p native build --dependency-verification strict
 ```
 
-The build runs Java tests and PMD, CPD and SpotBugs checks for project-owned code. The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
+The build checks Native and Fabric tooltip codecs in separate JVMs and runs Java tests and PMD, CPD and SpotBugs checks for project-owned code. The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
 
 Run the script tests independently of the Java build with Python 3.11 or newer. Use `python3` in the command below if it points to a supported version:
 
@@ -74,10 +76,9 @@ sudo apt-get install xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa
 
 On macOS arm64, the integration client's strict Gradle lock rejects `ca.weblite:java-objc-bridge:1.1`. Run the graphical smoke test on Ubuntu.
 
-After the build above, build the Fabric mods and isolated server fixture:
+After the build above, build the isolated server fixture:
 
 ```sh
-gradle -p upstream :aci:fabric:shadowJar :ali:fabric:shadowJar -Pneoforge_enabled=false -Pforge_enabled=false
 gradle -p native smokeFixtureJar --dependency-verification strict
 ```
 

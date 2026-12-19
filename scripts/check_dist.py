@@ -98,13 +98,19 @@ def inventory(root, libraries):
     server.discard("ali.mixins.json")
     server.update({"META-INF/lootproxy/fake-loot.list", OWN + "nativebridge/NativePlugin.class",
                    "META-INF/services/com.yanny.ali.platform.services.IPlatformHelper"})
+    fingerprint = (native / "build/pair/compatibility.sha256").read_bytes()
+    pair_hex = fingerprint.decode("ascii")
+    if len(pair_hex) != 64 or any(c not in "0123456789abcdef" for c in pair_hex):
+        raise RuntimeError("Invalid compatibility fingerprint")
     check_archive(plugin, manifest | server | extras,
-                  {**licenses, **rules, "plugin.yml": (native / "build/resources/main/plugin.yml").read_bytes()})
+                  {**licenses, **rules, "META-INF/lootproxy/plugin.sha256": fingerprint,
+                   "plugin.yml": (native / "build/resources/main/plugin.yml").read_bytes()})
     agent_licenses = {"META-INF/licenses/" + name for name in AGENT_LICENSES}
     agent_files = outputs(agent, AGENT) | relocated_classes(libraries) | {AGENT + "AccessAgent.class"}
     access = dist / f"LootProxyAccess-{version}.jar"
     check_archive(access, manifest | agent_files,
-                  {**licenses, **rules, **{name: (agent / "src/main/resources" / name).read_bytes()
+                  {**licenses, **rules, "META-INF/lootproxy/agent.sha256": fingerprint,
+                   **{name: (agent / "src/main/resources" / name).read_bytes()
                                           for name in agent_licenses}})
     with zipfile.ZipFile(access) as jar:
         premain = b"Premain-Class: io.github.yevgmaksimovvv.lootproxy.agent.AccessAgent"

@@ -97,6 +97,41 @@ class ReplayOrderTests(unittest.TestCase):
         waiting["scheduled_send_ms"] -= 1
         self.rejected("Explicit transfer did not respect the scheduled send lead")
 
+    def test_overlap_requires_all_clients_armed_before_release(self):
+        wait = self.phase("transfer-wait", wave="overlap")
+        original = dict(wait)
+        alpha, beta = "perf-PerfAlpha", "perf-PerfBeta"
+        started = wait["started_ms"]
+        token, armed, release = (wait[field] for field in ("arm_token", "armed_ms", "release_ms"))
+        changes = (
+            ("missing arm token", {"arm_token": None}),
+            ("arm predates wait", {"arm_token": started - 1}),
+            ("boolean arm token", {"arm_token": True}),
+            ("client armed before command", {"armed_ms": {**armed, alpha: token - 1}}),
+            ("client armed after release", {"armed_ms": {**armed, beta: release + 1}}),
+            ("boolean readiness", {"armed_ms": {**armed, beta: True}}),
+            ("missing readiness map", {"armed_ms": None}),
+            ("missing client", {"armed_ms": {alpha: armed[alpha]}}),
+            ("unexpected client", {"armed_ms": {**armed, "perf-other": release}}),
+            ("wrong client", {"armed_ms": {alpha: armed[alpha], "perf-other": release}}),
+            ("boolean release timestamp", {"release_ms": True}),
+            ("release lead too short", {"release_ms": release + 1}),
+            ("release lead too long", {"release_ms": release - 1}),
+        )
+        for case, update in changes:
+            with self.subTest(case=case):
+                wait.update(original)
+                wait.update(update)
+                self.rejected("Invalid synchronized overlap schedule")
+
+    def test_old_paired_schema_is_incompatible(self):
+        path = self.root / "environment.json"
+        environment = read_json(path)
+        environment["paired_evidence_schema"] = 1
+        write_json(path, environment)
+        with self.assertRaisesRegex(ValueError, "Incompatible paired evidence schema"):
+            replay_evaluation(self.root, self.candidate, self.budget)
+
     def test_wall_clock_alone_does_not_prove_a_sleep(self):
         gc = self.phase("post-gc", trial="pair-1-baseline")
         gc["sampling_elapsed_ns"] -= 1

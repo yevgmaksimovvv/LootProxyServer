@@ -9,7 +9,7 @@ from performance_measurements import (MEASUREMENT_SCHEMA, RSS_PADDING_MS, bounds
                                       read_rss, read_ticks, reload_metrics, validate_paired_delays,
                                       validate_request_spacing, validate_transfer_schedule, window)
 
-EVIDENCE_SCHEMA = 1
+EVIDENCE_SCHEMA = 2
 PAIRED_TRIALS = ("pair-1-baseline", "pair-1-enabled", "pair-2-enabled",
                  "pair-2-baseline", "pair-3-baseline", "pair-3-enabled")
 CLIENTS = ("PerfAlpha", "PerfBeta")

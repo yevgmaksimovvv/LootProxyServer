@@ -43,6 +43,17 @@ def validate_transfer_schedule(cooldown, waiting, clients, ready_since):
     if (type(scheduled) is not int or scheduled < cooldown["ended_ms"] + TRANSFER_LEAD_MS
             or any(client["first_send_ms"] < scheduled for client in clients)):
         raise ValueError("Explicit transfer did not respect the scheduled send lead")
+    if waiting.get("wave") == "overlap":
+        started = waiting.get("started_ms")
+        token = waiting.get("arm_token")
+        armed = waiting.get("armed_ms")
+        released = waiting.get("release_ms")
+        if (len(clients) != 2 or len(names) != 2 or not isinstance(armed, dict) or set(armed) != names
+                or any(type(stamp) is not int for stamp in (started, token, released))
+                or not 0 < started <= token <= released
+                or any(type(stamp) is not int or not token <= stamp <= released for stamp in armed.values())
+                or scheduled != released + TRANSFER_LEAD_MS):
+            raise ValueError("Invalid synchronized overlap schedule")
     observed = waiting.get("ready_monotonic_ns")
     if (not isinstance(observed, dict) or set(observed) != names
             or any(type(value) is not int or value < ended_ns for value in observed.values())):

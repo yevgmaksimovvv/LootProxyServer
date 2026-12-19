@@ -42,7 +42,7 @@ def signal_file(path, value):
     temporary.replace(path)
 
 
-def prepare_fixture(root, server, client):
+def prepare_fixture(root, server, client, *, jrei=True, bridge=True):
     started = time.monotonic()
     candidate = os.environ.get("LOOTPROXY_CANDIDATE_SHA")
     if os.environ.get("LOOTPROXY_RUNTIME_REQUIRED") == "1" or (root / MANIFEST).exists():
@@ -109,10 +109,12 @@ def prepare_fixture(root, server, client):
     # Test alongside the recipe proxy used on Paper servers.
     plugins = server / "plugins"
     plugins.mkdir(exist_ok=True)
-    shutil.copy2(resolve_mod(root, "jrei", manifest), plugins)
+    if jrei:
+        shutil.copy2(resolve_mod(root, "jrei", manifest), plugins)
     mods = client / "mods"
     mods.mkdir(exist_ok=True)
-    shutil.copy2(root / f"native/build/libs/LootProxyNative-{version}.jar", plugins)
+    if bridge:
+        shutil.copy2(root / f"native/build/libs/LootProxyNative-{version}.jar", plugins)
     for module, name in (("aci", "AdvancedCoreInfo-fabric-26.3-1.7.0.jar"),
                          ("ali", "AdvancedLootInfo-fabric-26.3-2.7.0.jar")):
         shutil.copy2(root / "upstream" / module / "fabric/build/libs" / name, mods)

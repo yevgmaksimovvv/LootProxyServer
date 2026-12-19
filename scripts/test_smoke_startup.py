@@ -62,5 +62,19 @@ class PreviewTests(unittest.TestCase):
                 smoke.require_jei_preview(game)
 
 
+class RetryCycleTests(unittest.TestCase):
+    def test_requires_two_complete_ordered_cycles(self):
+        requests = [f"[ali] Data not ready. Requesting data from server (Attempt {n}/3)" for n in range(1, 4)]
+        exhausted = "[ali] CRITICAL: Could not fetch data from server after 3 attempts."
+        cycle = "\n".join([*requests, exhausted, ""])
+        smoke.verify_retry_cycles(cycle * 2)
+        with self.assertRaisesRegex(RuntimeError, "two complete ALI retry cycles"):
+            smoke.verify_retry_cycles(cycle)
+        with self.assertRaisesRegex(RuntimeError, "two complete ALI retry cycles"):
+            smoke.verify_retry_cycles(cycle + "\n".join([requests[1], requests[0], requests[2], exhausted]))
+        with self.assertRaisesRegex(RuntimeError, "served ALI data"):
+            smoke.verify_retry_cycles(cycle * 2 + "[ali] Started receiving data")
+
+
 if __name__ == "__main__":
     unittest.main()

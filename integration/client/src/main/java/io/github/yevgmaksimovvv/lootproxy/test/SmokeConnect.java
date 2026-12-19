@@ -8,6 +8,7 @@ import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import org.lwjgl.sdl.SDLMouse;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
@@ -67,27 +68,41 @@ public final class SmokeConnect implements ClientModInitializer {
                         LOG.info("SMOKE: opening the indexed zombie drop in JEI");
                         JeiProbe.showZombieDrop();
                     }
-                } else if (++previewFrames >= 40) {
-                    previewTick = 0;
-                    net.minecraft.client.Screenshot.grab(client.gameDirectory, "lootproxy-zombie.png",
-                            client.gameRenderer.mainRenderTarget(), 1,
-                            message -> LOG.info("SMOKE: JEI preview capture finished"));
+                } else {
+                    previewFrames++;
+                    if (previewFrames == 1) {
+                        // Minecraft 26.3 uses SDL. Move off the recipe to dismiss its hover tooltip.
+                        SDLMouse.SDL_WarpMouseInWindow(client.getWindow().handle(), 4, 4);
+                    }
+                    if (previewFrames >= 40) {
+                        previewTick = 0;
+                        net.minecraft.client.Screenshot.grab(client.gameDirectory, "lootproxy-zombie.png",
+                                client.gameRenderer.mainRenderTarget(), 1,
+                                message -> LOG.info("SMOKE: JEI preview capture finished"));
+                    }
                 }
             }
-            if (joined && !passed) {
-                if ("unavailable".equals(phase)) {
-                    if (JeiProbe.verifyUnavailable()) {
-                        passed = true;
-                        LOG.info("NATIVE SMOKE PASS: ALI unavailable [{}]", phase);
-                    }
-                } else if ((!phase.startsWith("perf-") || (performance.observeInitial()
-                        && JeiProbe.generation() > previousGeneration))
-                        && JeiProbe.verify("reload".equals(phase) || "recovery".equals(phase))) {
+            if (joined && "unavailable".equals(phase)) {
+                if (JeiProbe.generation() > previousGeneration && JeiProbe.verifyUnavailable()) {
+                    previousGeneration = JeiProbe.generation();
+                    passed = true;
+                    LOG.info("SMOKE: fresh JEI runtime {} [{}]", previousGeneration, phase);
+                    LOG.info("NATIVE SMOKE PASS: ALI unavailable [{}]", phase);
+                }
+            } else if (joined && !passed) {
+                boolean freshRuntime = JeiProbe.generation() > previousGeneration;
+                if (phase.startsWith("perf-")
+                        ? performance.observeInitial() && freshRuntime && JeiProbe.verify(false)
+                        : freshRuntime && JeiProbe.verifySmoke(
+                                !"initial".equals(phase) && !"reconnect".equals(phase),
+                                "supplement-override".equals(phase))) {
                     passed = true;
                     if ("reconnect".equals(phase) && Files.exists(Path.of("capture-jei-preview")))
                         previewTick = ticks + 260;
                     if (phase.startsWith("perf-"))
                         LOG.info("PERF INITIAL READY {} {}", phase, System.currentTimeMillis());
+                    else
+                        LOG.info("SMOKE: fresh JEI runtime {} [{}]", JeiProbe.generation(), phase);
                     LOG.info("NATIVE SMOKE PASS: ALI JEI parity fixtures [{}]", phase);
                 }
             }

@@ -40,7 +40,7 @@ jobs:
       matrix:
         scenario: ["${{ inputs.scenario }}"]
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Record early runner identity
         run: |
@@ -103,7 +103,7 @@ jobs:
           cache-disabled: ${{ inputs.cache_disabled }}
           cache-write: ${{ inputs.cache_write && inputs.scenario == 'happy-path' }}
 
-      - name: Run original ALI/ACI + JEI integration
+      - name: Run original ALI/ACI + JEI integration on both Paper profiles
         env:
           LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           LOOTPROXY_RUNTIME_REQUIRED: '1'
@@ -111,13 +111,42 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
           java -version 2>&1 | tee ci-diagnostics/java.txt
           gradle --version | tee ci-diagnostics/gradle.txt
           dpkg-query -W libegl-mesa0 mesa-vulkan-drivers xvfb | tee ci-diagnostics/graphics.txt
-          set +e
-          python3 scripts/smoke.py 2>&1 | tee ci-diagnostics/smoke.log
-          status=${PIPESTATUS[0]}
+          mkdir -p ci-diagnostics/minimal ci-diagnostics/jrei
+          status=0
+          for profile in minimal jrei; do
+            profile_status=0
+            LOOTPROXY_SMOKE_PROFILE="$profile" python3 scripts/smoke.py 2>&1 |
+              tee "ci-diagnostics/$profile/smoke.log" || profile_status=$?
+            echo "Harness return code: $profile_status" | tee "ci-diagnostics/$profile/return-code.txt"
+            if [ "$profile_status" -ne 0 ]; then
+              status=$profile_status
+            fi
+            if [ "$profile" = minimal ]; then
+              for log in paper-smoke.log fabric-smoke.log; do
+                if [ -f "$log" ]; then
+                  mv "$log" "ci-diagnostics/minimal/$log"
+                fi
+              done
+              for side in server client; do
+                log="integration/$side/run/logs/latest.log"
+                if [ -f "$log" ]; then
+                  mv "$log" "ci-diagnostics/minimal/$side-latest.log"
+                fi
+              done
+              screenshot=integration/client/run/screenshots/lootproxy-zombie.png
+              if [ -f "$screenshot" ]; then
+                mv "$screenshot" ci-diagnostics/minimal/
+              fi
+              if [ -d integration/client/run/crash-reports ]; then
+                mv integration/client/run/crash-reports ci-diagnostics/minimal/
+              fi
+            fi
+          done
+          cat ci-diagnostics/{minimal,jrei}/smoke.log > ci-diagnostics/smoke.log
           echo "Harness return code: $status" | tee ci-diagnostics/return-code.txt
           exit "$status"
 
@@ -131,6 +160,7 @@ jobs:
             ${{ runner.temp }}/lootproxy-diagnostics/
             paper-smoke.log
             fabric-smoke.log
+            paper-jrei-control.log
             integration/server/run/logs/latest.log
             integration/client/run/logs/latest.log
             integration/client/run/screenshots/lootproxy-zombie.png

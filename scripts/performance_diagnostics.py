@@ -8,6 +8,8 @@ import signal
 import stat
 import time
 
+from client_runtime import FAILURE_PATTERNS, REPOSITORIES
+
 
 class DeadlineExceeded(BaseException):
     """Interrupt the workload, including waits with their own longer deadline."""
@@ -80,6 +82,11 @@ MARKERS = {
     "server-disconnected-clients": r"PERF DISCONNECTED \d+",
     "server-stopping": r"Stopping server\b",
 }
+for prefix, labels in (("attempt", ("1", "2", "3")), ("failure", (*FAILURE_PATTERNS, "other")),
+                       ("repository", REPOSITORIES.values())):
+    for label in labels:
+        stage = f"gradle-{prefix}-{label}"
+        MARKERS[stage] = rf"^PREPARE MARKER {re.escape(stage)}$"
 # Export only locally defined marker names. Child strings can contain credentials,
 # paths, headers, arbitrary escape sequences, or executable workflow commands.
 MARKER = re.compile("|".join(f"(?P<m{i}>{pattern})" for i, pattern in enumerate(MARKERS.values())))

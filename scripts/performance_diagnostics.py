@@ -94,6 +94,15 @@ MARKER_NAMES = tuple(MARKERS)
 LOG_CLOCK = re.compile(r"^\[(\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)\]")
 
 
+CLIENT_STAGES = frozenset({
+    "process-launched", "client-driver-ready", "client-connecting", "client-joined",
+    "client-tick", "ali-receive-complete", "client-data-observed", "jei-ready",
+    "fixture-pass", "transfer-send", "transfer-complete", "upstream-timeout",
+    "client-disconnected", "client-early-disconnect", "fixture-failure",
+})
+QUEUE_FIELDS = ("timestamp_ms", "tick", "active_transfers")
+
+
 def tail(path):
     try:
         # Never follow a substituted log symlink or block opening a pipe.
@@ -112,13 +121,13 @@ def tail(path):
     return complete.decode(errors="replace"), status.st_mtime_ns // 1_000_000
 
 
-def group_resources(groups):
+def group_resources(groups, proc=Path("/proc")):
     """Sum current members of each owned group. Linux /proc may be unavailable locally."""
     resources = {}
-    if not groups or not Path("/proc").is_dir():
+    if not groups or not proc.is_dir():
         return resources
     page_kib = os.sysconf("SC_PAGE_SIZE") // 1024
-    for entry in Path("/proc").iterdir():
+    for entry in proc.iterdir():
         if not entry.name.isdecimal():
             continue
         try:
@@ -128,30 +137,88 @@ def group_resources(groups):
             group = int(fields[2])
             if group not in groups:
                 continue
-            row = resources.setdefault(group, {"members": 0, "rss_kib": 0, "cpu_ticks": 0})
+            rss_kib = int(fields[21]) * page_kib
+            cpu_ticks = int(fields[11]) + int(fields[12])
+            threads = int(fields[17])
+            row = resources.setdefault(group, {"members": 0, "rss_kib": 0, "cpu_ticks": 0, "threads": 0})
             row["members"] += 1
-            row["rss_kib"] += int(fields[21]) * page_kib
-            row["cpu_ticks"] += int(fields[11]) + int(fields[12])
+            row["rss_kib"] += rss_kib
+            row["cpu_ticks"] += cpu_ticks
+            row["threads"] += threads
         except (OSError, ValueError, IndexError):
             # Processes can exit between listing and reading /proc.
             continue
     return resources
 
 
-def heartbeat(rows, memory=Path("/proc/meminfo")):
-    """Numeric log fallback if the host disappears before artifact upload."""
-    running = [row for row in rows.values() if row["returncode"] is None]
-    observations = [row["resources"] for row in running if row["resources"]]
-    result = {"running": len(running), "observed": len(observations),
-              "rss_kib": sum(row["rss_kib"] for row in observations),
-              "cpu_ticks": sum(row["cpu_ticks"] for row in observations)}
+def proc_lines(path):
     try:
-        for line in memory.read_text(encoding="ascii").splitlines():
-            match = re.fullmatch(r"(MemAvailable|SwapFree):\s+(\d+) kB", line)
-            if match:
-                result[match[1]] = int(match[2])
-    except OSError:
-        pass
+        return path.read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeError):
+        return ()
+
+
+def memory_pressure(path):
+    """Report the ten-second percentage and absolute microseconds of host memory pressure."""
+    pressure = {}
+    for line in proc_lines(path):
+        category, _, fields = line.partition(" ")
+        if category not in ("some", "full"):
+            continue
+        average = re.search(r"(?:^|\s)avg10=([0-9]{1,3}\.[0-9]{2})(?=\s|$)", fields)
+        if average and float(average[1]) <= 100:
+            pressure[f"{category}_avg10"] = float(average[1])
+        total = re.search(r"(?:^|\s)total=([0-9]{1,20})(?=\s|$)", fields)
+        if total:
+            pressure[f"{category}_total_us"] = int(total[1])
+    return pressure
+
+
+def heartbeat(rows, memory=Path("/proc/meminfo"), *, sampled_ms=None):
+    """Compact log fallback if the host disappears before artifact upload."""
+    running = [row for row in rows.values() if row["returncode"] is None]
+    observations = [row["resources"] for row in running if row["resources"]
+                    and (sampled_ms is None or row["resources"].get("sampled_ms") == sampled_ms)]
+    result = {"running": len(running), "observed": len(observations),
+              "rss_kib": sum(row["rss_kib"] for row in observations) if observations else None,
+              "cpu_ticks": sum(row["cpu_ticks"] for row in observations) if observations else None}
+    if observations and all("threads" in row for row in observations):
+        result["threads"] = sum(row["threads"] for row in observations)
+
+    for line in proc_lines(memory):
+        match = re.fullmatch(r"(MemAvailable|SwapFree):\s+([0-9]{1,20}) kB", line)
+        if match:
+            result[match[1]] = int(match[2])
+    pressure = memory_pressure(memory.parent / "pressure/memory")
+    if pressure:
+        result["memory_psi"] = pressure
+    vmstat = {}
+    for line in proc_lines(memory.with_name("vmstat")):
+        match = re.fullmatch(r"(oom_kill|pswpin|pswpout)\s+([0-9]{1,20})", line)
+        if match:
+            vmstat[match[1]] = int(match[2])
+    if vmstat:
+        # Host counters since boot; the swap counters are measured in pages.
+        result["vmstat"] = vmstat
+
+    # The latest observed stage is a breadcrumb, not a count of clients
+    # satisfying the active wave's condition.
+    client_stages = {}
+    queue = None
+    for row in running:
+        if row.get("kind") == "client":
+            stage = row.get("last_progress", {}).get("stage")
+            if stage in CLIENT_STAGES:
+                client_stages[stage] = client_stages.get(stage, 0) + 1
+        elif row.get("kind") == "server":
+            candidate = row.get("queue", {})
+            if (all(type(candidate.get(key)) is int and candidate[key] >= 0 for key in QUEUE_FIELDS)
+                    and (queue is None or candidate["timestamp_ms"] > queue["timestamp_ms"])):
+                queue = {key: candidate[key] for key in QUEUE_FIELDS}
+    if client_stages:
+        result["client_stages"] = client_stages
+    if queue is not None:
+        result["server"] = queue
     return result
 
 
@@ -170,6 +237,7 @@ class Diagnostics:
         self.progress = {}
         self.last_event = {}
         self.last_resources = {}
+        self.sampled_ms = None
 
     def track(self, process, actor, kind, log, ticks=None):
         self.processes[actor] = (process, kind, log, ticks, time.time_ns() // 1_000_000)
@@ -215,6 +283,7 @@ class Diagnostics:
                     row["queue"] = {"timestamp_ms": timestamp, "tick": tick,
                                     "active_transfers": queue}
             actors[actor] = row
+        self.sampled_ms = sampled_ms
         return actors
 
     def sample(self, stop_event):
@@ -223,7 +292,8 @@ class Diagnostics:
         while not stop_event.wait(3):
             actors = self.snapshot()
             if time.monotonic() >= next_log:
-                print("PERF RESOURCES " + json.dumps(heartbeat(actors)), flush=True)
+                summary = heartbeat(actors, sampled_ms=self.sampled_ms)
+                print("PERF RESOURCES " + json.dumps(summary, separators=(",", ":")), flush=True)
                 next_log = time.monotonic() + 12
             write_json(self.directory / "live-progress.json", {
                 "schema": 1, **self.metadata, "elapsed_seconds": round(time.monotonic() - self.started, 3),

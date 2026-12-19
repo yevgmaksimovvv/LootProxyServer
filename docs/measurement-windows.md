@@ -6,6 +6,8 @@ Use `measurement_schema: 2` in the environment, each paired trial, the capacity 
 
 Timestamps use Unix milliseconds on the same host. The monotonic wave deadlines remain independent of measurement timestamps. Each `*-ticks.tsv` line records end time, tick number, duration in ms, used heap bytes and active queue depth. Each `*-rss.tsv` line records sample time, current RSS and the process high-water mark in KiB.
 
+The workflow records `ci-diagnostics/runtime-acquisition-start-ms.txt` before downloading the runtime artifact and `ci-diagnostics/runtime-acquisition-end-ms.txt` after verification and manifest capture. Both values are monotonic milliseconds on the same runner. Subtract the start from the end for the download and verification duration. A missing end marker leaves the duration unavailable.
+
 For each window, include tick ends on **both** `tick_bounds_ms` limits. Calculate queue depth, heap and MSPT from just these ticks. Select current RSS separately using inclusive `rss_bounds_ms`. Reload and transfer windows, including initial sync, pad only RSS by 200 ms per side to accommodate the sampling cadence. Steady and two-client idle have no padding. A missing series fails the measurement.
 
 Each distribution reports its own count, median, maximum and nearest-rank p95 and p99. For percentile p, sort ascending and use one-based rank `ceil(p × n)`. Observed TPS is `1000 × (n − 1) / tick_span_ms`. The span runs from the first to the last selected tick end. TPS is unavailable for zero elapsed time, including single-tick windows.
@@ -38,20 +40,22 @@ Retain the sample count, last common current RSS, first post-GC current RSS and 
 - **Reload diagnostics** flag each maximum above 1,000 ms, including baseline. Review every exceedance separately before controlled calibration. This engineering target is independent of steady p95 and has no certification authority.
 - **Statistical checks** are diagnostic on hosted CI. Controlled certification additionally requires a calibrated PASS. No old profile is automatically converted.
 
+Before a successful hosted paired job is accepted, replay rebuilds the measurements from the raw paired evidence and compares the full evaluation using the same candidate and hosted budget. Missing raw evidence or a mismatch fails the job. The hosted check does not create a certificate.
+
 ### Paired certification evidence
 
 Certificate schema 2 binds paired evidence schema 1 to the candidate, workflow run and attempt, approved runner, reviewed budget digest and verified build manifest digest. The `statistical-certificate` Actions artifact contains `certificate.json`, `environment.json`, `paper-build.json`, `phases.json`, `harness-exit-code.txt`, `trials.json`, `network.json` and `evaluation.json`, plus a tick TSV and an RSS TSV for each of the six counterbalanced trials. The 19 inputs have individual SHA-256 digests. The release step retrieves the artifact from its own trusted run and verifies it again. The release uploads the verified distribution files. Replay evidence stays in Actions artifacts.
 
 Replay checks the full journal from setup and warm-up through all trials, the last enabled trial's two-client stages, report and final cleanup. It checks nesting and phase order while accepting either order of client completions within a wave. It derives windows from phase markers and reconstructs per-client transfer durations from send and receipt observations. It uses the original evaluator on the reconstructed trials and checks that every stored trial, transfer and evaluation agrees. Duplicate JSON fields, duplicate or out-of-order samples, count mismatches, missing required samples or observations and extra files in the certificate artifact invalidate verification. RSS sampling is periodic with scheduler jitter. An observed gap in RSS alone cannot identify how many samples were taken.
 
-The offline verifier verifies the downloaded build tree and evidence without publishing:
+Follow the [reference review and controlled preflight](calibration.md#replay-the-downloads-offline) to prepare the reviewed budget. Preflight requires the approved runner and image. The offline verifier checks the downloaded build tree and evidence without publishing:
 
 ```sh
 python3.11 scripts/performance_certification.py verify \
   --root "$BUILD_TREE" --evidence "$EVIDENCE_DIR" \
   --budget docs/performance-certification-budget.json \
   --candidate "$CANDIDATE_SHA" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" \
-  --approved-runner "$APPROVED_RUNNER"
+  --approved-runner "$APPROVED_RUNNER" --approved-image "$APPROVED_IMAGE"
 ```
 
 Use the candidate checkout and its reviewed budget. An attempt change requires fresh evidence for that attempt. Reference collection can reuse the raw paired measurements without passing a budget to `replay_evaluation`. Reference provenance and a reviewed compatible budget are separate requirements for a future controlled PASS.

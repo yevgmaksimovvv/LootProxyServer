@@ -59,11 +59,11 @@ skipped legs fail closed.
 | FAIL / INVALID | Any | Fail | Fail |
 | Any | INVALID | Fail | Fail |
 
-The hosted operational-pass result is not statistical certification.
-Historical comparison still runs using the unchanged hosted budget, reports
-noise and apparent regression metrics separately and retains raw/evaluated
-artifacts and both statuses in job summaries. When noise and apparent excess
-coexist, the comparison remains NOISY; the excess is not hidden.
+See [measurement schema 2](measurement-windows.md) for phase boundaries,
+matched memory windows and reconstruction from the raw series. The
+historical hosted budget measured lifetime peaks. It cannot calibrate the
+new windows. The hosted matrix still validates operational limits and
+retains separate statistical outcomes and raw inputs.
 
 The two noisy observations from [CI 49540266759, attempt 1](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49540266759/attempts/1)
 (Intel 8573C peak RSS range 82,140 KiB against 18,224 KiB) and
@@ -82,7 +82,7 @@ publishing. With `publish: true`, the workflow checks the version, tag and
 current main SHA before building. The default `publication_mode: prerelease`
 publishes a prerelease. Choose `stable` explicitly to publish a stable
 version and mark it Latest.
-The workflow builds once, verifies artifacts, requires both real integration
+The workflow builds once, verifies artifacts, requires the real integration
 jobs and the hosted operational matrix, then runs the same paired workload
 strictly on the approved controlled runner. Only calibrated statistical PASS
 with operational PASS permits a certificate. Publication consumes the same
@@ -97,30 +97,25 @@ empty; preflight fails before requesting a self-hosted runner. Hosted
 reference profiles are not controlled reference profiles. No automatic
 release is published by ordinary CI.
 
-To enable certification, repository administrators must:
+Complete these steps before a controlled run.
 
-1. Approve an isolated Linux runner with stable CPU/memory, fixed Ubuntu
-   image and the existing JDK/Gradle/headless-graphics prerequisites.
-   Set its versioned ImageVersion in the runner environment; reset the
-   workspace and isolate workload between runs. Do not share production
-   servers or personal machines.
-2. Restrict the lootproxy-performance runner group and label
-   lootproxy-performance to the trusted main workflow
-   (performance-run.yml@refs/heads/main when called only by
-   performance-certification.yml@refs/heads/main). Enforce the runner-group
-   workflow allowlist at the GitHub organization/repository boundary; a
-   repository-level label alone is not a security boundary. Do not register
-   unrestricted self-hosted runners for public PR jobs. Configure the
-   repository variable LOOTPROXY_CERTIFICATION_RUNNER to the exact approved
-   runner name and protect main. Configure the performance-release
-   environment for independent approval and main-only deployment.
-3. Independently collect and review controlled reference series with exact
-   runner identity, fixture, pinned software, candidate and raw evidence
-   hashes. Commit a separately reviewed controlled budget with schema 1,
-   approved runner_name and at least two distinct historical reference
-   candidates per profile using the existing calibration formula.
-   Do not copy shared-host profiles or calibrate on the release candidate
-   to obtain a favorable result.
+1. Establish [controlled runner isolation](controlled-runner.md) and run the
+   read-only identity probe. Require a fresh Linux worker, protected main
+   and the approved runner and image variables. Limit the organization
+   policy to the reviewed workflow paths on main. Keep ordinary CI and
+   pull requests on hosted machines.
+2. Use [reference collection](../.github/workflows/performance-reference.yml)
+   for each independently reviewed main commit. This manual workflow has
+   read access and requests one cold paired job. It compares the runner and
+   image before checkout, records a `controlled-reference` artifact and
+   cannot publish or issue a certificate. Inspect the run ID, attempt,
+   source, immutable build, toolchain, fixture and raw series. Record the
+   reference digest separately from the downloaded archive.
+3. Review at least two historical reference commits and distinct runs on the
+   same approved machine profile. Follow the [calibration procedure](calibration.md).
+   Never use the release candidate itself or shared hosted results to
+   calibrate the budget. Protect the performance-release environment with
+   independent approval and main-only deployment before any publication.
 
 Only then dispatch certification for an exact main candidate. Any absent
 runner, missing configuration, NOISY, UNCALIBRATED, REGRESSION, INVALID,

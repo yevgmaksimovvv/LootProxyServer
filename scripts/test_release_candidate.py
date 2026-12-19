@@ -1,4 +1,5 @@
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -78,6 +79,15 @@ class PublicationTests(unittest.TestCase):
 
     def create(self, command, check):
         self.assertTrue(check)
+        if command[1] == "api":
+            self.assertEqual(command, ["gh", "api", "--method", "POST", "repos/owner/repo/git/refs",
+                                       "-f", "ref=refs/tags/v" + self.version, "-f",
+                                       "sha=" + self.candidate, "--silent"])
+            self.assertIsNone(self.tag)
+            self.tag = self.candidate
+            return
+        self.assertEqual(self.tag, self.candidate)
+        self.assertIn("--verify-tag", command)
         self.assertEqual(command[:4], ["gh", "release", "create", "v" + self.version])
         self.assertEqual(command[command.index("--target") + 1], self.candidate)
         self.tag = self.candidate
@@ -151,23 +161,49 @@ class PublicationTests(unittest.TestCase):
             self.invoke(publish=False)
         self.run.assert_not_called()
 
+    def test_racing_tag_creation_cannot_publish(self):
+        def conflict(command, check):
+            self.assertEqual(command[1], "api")
+            self.tag = "b" * 40
+            raise subprocess.CalledProcessError(1, command)
+
+        self.run.side_effect = conflict
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.invoke()
+        self.assertIsNone(self.release)
+        self.run.assert_called_once()
+
+    def test_remote_changes_after_reservation_block_release(self):
+        for attr in ("tag", "head"):
+            self.head, self.tag = self.candidate, None
+            self.run.reset_mock()
+            def changed(command, check):
+                self.create(command, check)
+                setattr(self, attr, "b" * 40)
+            self.run.side_effect = changed
+            with self.subTest(attr=attr), self.assertRaises(RuntimeError):
+                self.invoke()
+            self.assertIsNone(self.release)
+            self.run.assert_called_once()
+
     def test_post_creation_check_cannot_report_success_for_wrong_tag(self):
         def changed_tag(command, check):
             self.create(command, check)
-            self.tag = "b" * 40
+            if command[1] == "release":
+                self.tag = "b" * 40
 
         self.run.side_effect = changed_tag
         with self.assertRaisesRegex(RuntimeError, "conflict"):
             self.invoke()
         self.assertIn("failed", self.record.call_args.args[0])
-        self.assertEqual(self.run.call_count, 1)
+        self.assertEqual(self.run.call_count, 2)
 
     def test_fresh_rc_notes_and_certificate(self):
         self.invoke()
         self.verify.assert_called_once_with(self.root, Path("certificate"),
                                             Path("docs/performance-certification-budget.json"),
                                             self.candidate, "123", "runner")
-        self.run.assert_called_once()
+        self.assertEqual(self.run.call_count, 2)
         command = self.run.call_args.args[0]
         self.assertIn("--prerelease", command)
         self.assertIn("--latest=false", command)

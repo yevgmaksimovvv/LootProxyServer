@@ -8,6 +8,11 @@ on:
         required: false
         default: ''
         type: string
+      cache_disabled:
+        description: Bypass dependency caches for a cold comparison of the same candidate.
+        required: false
+        type: boolean
+        default: false
   schedule:
     - cron: '0 3 * * 1'
 
@@ -24,6 +29,7 @@ jobs:
     with:
       candidate_sha: ${{ github.event.inputs.candidate_sha || github.sha }}
       artifact_name: LootProxyServer-build
+      cache_disabled: ${{ inputs.cache_disabled || false }}
 
   prepare-runtime:
     uses: ./.github/workflows/runtime.yml
@@ -38,3 +44,4 @@ jobs:
       candidate_sha: ${{ needs.build.outputs.candidate_sha }}
       artifact_name: ${{ needs.build.outputs.artifact_name }}
       runtime_artifact_name: LootProxyServer-runtime
+      cache_disabled: ${{ inputs.cache_disabled || false }}

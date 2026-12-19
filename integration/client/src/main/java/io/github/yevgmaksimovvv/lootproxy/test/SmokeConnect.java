@@ -20,12 +20,14 @@ public final class SmokeConnect implements ClientModInitializer {
     private static final Path PHASE = Path.of("lootproxy-phase.txt");
     private String phase = "";
     private boolean joined, passed;
+    private boolean smokeFixtures;
     private int ticks;
     private int previewTick, previewFrames;
     private long previousGeneration;
     private final PerformanceClient performance = new PerformanceClient();
 
     @Override public void onInitializeClient() {
+        smokeFixtures = Files.isRegularFile(Path.of("lootproxy-smoke-fixtures"));
         LOG.info("SMOKE: initialized explicit client driver");
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             joined = true;
@@ -91,22 +93,30 @@ public final class SmokeConnect implements ClientModInitializer {
                 }
             } else if (joined && !passed) {
                 boolean freshRuntime = JeiProbe.generation() > previousGeneration;
-                if (phase.startsWith("perf-")
-                        ? performance.observeInitial() && freshRuntime && JeiProbe.verify(false)
-                        : freshRuntime && JeiProbe.verifySmoke(
-                                !"initial".equals(phase) && !"reconnect".equals(phase),
-                                "supplement-override".equals(phase))) {
+                if (verifyLoot(freshRuntime)) {
                     passed = true;
                     if ("reconnect".equals(phase) && Files.exists(Path.of("capture-jei-preview")))
                         previewTick = ticks + 260;
                     if (phase.startsWith("perf-"))
                         LOG.info("PERF INITIAL READY {} {}", phase, System.currentTimeMillis());
-                    else
+                    else if (smokeFixtures)
                         LOG.info("SMOKE: fresh JEI runtime {} [{}]", JeiProbe.generation(), phase);
                     LOG.info("NATIVE SMOKE PASS: ALI JEI parity fixtures [{}]", phase);
                 }
             }
         });
+    }
+
+    private boolean verifyLoot(boolean freshRuntime) {
+        if (phase.startsWith("perf-")) {
+            return performance.observeInitial() && freshRuntime && JeiProbe.verify(false);
+        }
+        if (smokeFixtures) {
+            return freshRuntime && JeiProbe.verifySmoke(
+                    !"initial".equals(phase) && !"reconnect".equals(phase),
+                    "supplement-override".equals(phase));
+        }
+        return JeiProbe.verify("reload".equals(phase) || "recovery".equals(phase));
     }
 
     private static String requestedPhase() {

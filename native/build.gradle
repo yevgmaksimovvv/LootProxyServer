@@ -20,6 +20,7 @@ commonOutputs.each { if (!it.isDirectory()) throw new GradleException("Missing u
 dependencies {
     paperweight.paperDevBundle('26.3.build.272-stable')
     compileOnly commonOutputs
+    testImplementation files(tasks.named('jar'))
     compileOnly 'org.jetbrains:annotations:26.0.2'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -29,13 +30,56 @@ tasks.named('processResources') {
     filesMatching('plugin.yml') { expand(version: project.version) }
 }
 tasks.named('test') { useJUnitPlatform() }
+// Keep the Fabric build untouched. Only the server consumes the adapted ALI class and rules.
+def handler = 'com/yanny/ali/plugin/server/DataComponentTooltipUtils'
+def serverClasses = layout.buildDirectory.dir('paper-ali/classes')
+def adaptTooltip = tasks.register('adaptEnchantmentTooltip', JavaExec) {
+    def adapter = file('gradle/AdaptEnchantmentTooltip.java')
+    def source = new File(upstream, "ali/common/src/main/java/${handler}.java")
+    def original = new File(upstream, "ali/common/build/classes/java/main/${handler}.class")
+    def output = serverClasses.get().file("${handler}.class").asFile
+    inputs.files(adapter, source, original)
+    outputs.file(output)
+    mainClass = adapter.absolutePath
+    args source, original, output
+}
+
+// Neither the private field nor the private constructor is used by the adapted server.
+tasks.register('serverAliRules', Copy) {
+    def owner = 'net/minecraft/world/item/enchantment/ItemEnchantments'
+    def map = 'Lit/unimi/dsi/fastutil/objects/Object2IntOpenHashMap;'
+    def obsolete = ["accessible field $owner enchantments $map".toString(),
+                    "accessible method $owner <init> (${map})V".toString()]
+    from(new File(upstream, 'ali/common/src/main/resources/ali.accesswidener'))
+    filter { line -> obsolete.contains(line) ? null : line }
+    into layout.buildDirectory.dir('paper-ali/rules')
+}
 tasks.named('jar') {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from commonOutputs
+    from(commonOutputs) { exclude "${handler}.class", 'ali.accesswidener' }
+    dependsOn adaptTooltip
+    from(serverClasses) { include "${handler}.class" }
+    from(tasks.named('serverAliRules'))
     exclude 'fabric.mod.json', '**/*.mixins.json', 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
     from('../LICENSE')
     from(new File(upstream, 'LICENSE')) { rename { 'LICENSE-AdvancedLootInfo' } }
 }
+
+def enchantmentCheck = tasks.register('checkEnchantmentTooltip', JavaExec) {
+    group = 'verification'
+    dependsOn ':agent:shadowJar', 'testClasses'
+    def pluginJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    classpath = files(sourceSets.test.output.classesDirs, configurations.testRuntimeClasspath)
+    mainClass = 'io.github.yevgmaksimovvv.lootproxy.nativebridge.EnchantmentTooltipCheck'
+    workingDir = layout.buildDirectory.dir('enchantment-check').get().asFile
+    doFirst {
+        workingDir.mkdirs()
+        def agentJar = project(':agent').tasks.named('shadowJar').get().archiveFile.get().asFile
+        jvmArgs "-javaagent:${agentJar}"
+        args pluginJar.get().asFile, agentJar
+    }
+}
+tasks.named('check') { dependsOn enchantmentCheck }
 
 apply from: 'quality.gradle'
 

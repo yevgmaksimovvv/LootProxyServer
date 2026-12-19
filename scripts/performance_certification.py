@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from ci_artifact import sha256, verify_manifest, validate_commit_sha
-from performance_budget import limits
+from performance_budget import validate_budget
 from performance_evaluator import gate_pair
 from performance_replay import (EVIDENCE_SCHEMA, PAIRED_FILES, evidence_paths, read_json,
                                 replay_evaluation, require_same)
@@ -14,29 +14,27 @@ from performance_replay import (EVIDENCE_SCHEMA, PAIRED_FILES, evidence_paths, r
 BUDGET_PATH = Path("docs/performance-certification-budget.json")
 
 
-def configuration(budget_path, approved_runner):
-    if not isinstance(approved_runner, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", approved_runner):
-        raise RuntimeError("Certification unavailable: no approved controlled runner")
+def configuration(budget_path, approved_runner, *, candidate, approved_image=None):
+    if approved_image is None:
+        approved_image = os.environ.get("LOOTPROXY_CERTIFICATION_IMAGE", "")
+    validate_commit_sha(candidate, "certification candidate")
     budget = read_json(budget_path)
-    if (budget.get("schema") != 1 or budget.get("runner_name") != approved_runner
-            or not budget.get("profiles")):
-        raise RuntimeError("Certification unavailable: no matching reviewed controlled references")
-    for profile in budget["profiles"]:
-        limits(profile)
-        if profile["identity"]["runner_image"] in ("", "local", "unknown"):
-            raise RuntimeError("Controlled reference lacks a versioned runner image")
+    try:
+        validate_budget(budget, approved_runner, approved_image, candidate)
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError) as error:
+        raise RuntimeError(f"Certification unavailable: {error}") from error
     return budget
 
 
 def certificate_data(root, evidence, budget_path, candidate, run_id, approved_runner,
-                     runner_name, runner_environment, run_attempt):
+                     runner_name, runner_environment, run_attempt, approved_image=None):
     validate_commit_sha(candidate, "certified candidate")
     if not all(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value)
                for value in (run_id, run_attempt)):
         raise RuntimeError("Invalid certification workflow run ID or attempt")
     if runner_environment != "self-hosted" or runner_name != approved_runner:
         raise RuntimeError("Certification must run on the approved controlled runner")
-    budget = configuration(budget_path, approved_runner)
+    budget = configuration(budget_path, approved_runner, candidate=candidate, approved_image=approved_image)
     manifest = verify_manifest(root, candidate)
     manifest_digest = sha256(root / "ci-artifact/manifest.json")
     paths = evidence_paths(evidence)
@@ -63,16 +61,17 @@ def certificate_data(root, evidence, budget_path, candidate, run_id, approved_ru
 
 
 def write_certificate(root, evidence, budget_path, candidate, run_id, approved_runner,
-                      runner_name, runner_environment, *, run_attempt):
+                      runner_name, runner_environment, *, run_attempt, approved_image=None):
     certificate = certificate_data(root, evidence, budget_path, candidate, run_id,
-                                   approved_runner, runner_name, runner_environment, run_attempt)
+                                   approved_runner, runner_name, runner_environment, run_attempt, approved_image)
     path = evidence / "certificate.json"
     path.write_text(json.dumps(certificate, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Controlled calibrated PASS for {candidate}, workflow {run_id}, attempt {run_attempt}")
     return certificate
 
 
-def verify_certificate(root, evidence, budget_path, candidate, run_id, approved_runner, *, run_attempt=None):
+def verify_certificate(root, evidence, budget_path, candidate, run_id, approved_runner, *,
+                       run_attempt=None, approved_image=None):
     """Revalidate raw evidence and checksum-bind it to the artifact being published.
 
     The caller downloads the certificate and build artifact from the same
@@ -88,7 +87,8 @@ def verify_certificate(root, evidence, budget_path, candidate, run_id, approved_
         raise ValueError("Unsupported certification schema")
     expected = certificate_data(root, evidence, budget_path, candidate, run_id,
                                 approved_runner, approved_runner, "self-hosted",
-                                os.environ.get("GITHUB_RUN_ATTEMPT", "") if run_attempt is None else run_attempt)
+                                os.environ.get("GITHUB_RUN_ATTEMPT", "") if run_attempt is None else run_attempt,
+                                approved_image)
     require_same(actual, expected, "Stored certificate")
     print(f"Verified controlled certification for {candidate}")
     return actual
@@ -99,6 +99,7 @@ def main():
     parser.add_argument("command", choices=("preflight", "create", "verify"))
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--approved-runner", required=True)
+    parser.add_argument("--approved-image", default=os.environ.get("LOOTPROXY_CERTIFICATION_IMAGE", ""))
     parser.add_argument("--runner-name", default="")
     parser.add_argument("--runner-environment", default="")
     parser.add_argument("--run-id", default="")
@@ -109,15 +110,15 @@ def main():
     args = parser.parse_args()
     validate_commit_sha(args.candidate, "candidate")
     if args.command == "preflight":
-        configuration(args.budget, args.approved_runner)
+        configuration(args.budget, args.approved_runner, candidate=args.candidate, approved_image=args.approved_image)
         print("Approved controlled runner and versioned reference budget configured")
     elif args.command == "verify":
         verify_certificate(args.root, args.evidence, args.budget, args.candidate,
-                           args.run_id, args.approved_runner, run_attempt=args.run_attempt)
+                           args.run_id, args.approved_runner, run_attempt=args.run_attempt, approved_image=args.approved_image)
     else:
         write_certificate(args.root, args.evidence, args.budget, args.candidate,
                           args.run_id, args.approved_runner, args.runner_name, args.runner_environment,
-                          run_attempt=args.run_attempt)
+                          run_attempt=args.run_attempt, approved_image=args.approved_image)
 
 
 if __name__ == "__main__":

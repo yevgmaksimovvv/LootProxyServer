@@ -1,14 +1,20 @@
 """Reproduce a stalled client using the real benchmark deadline and teardown."""
 import argparse
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import performance
+from performance_diagnostics import Diagnostics
 
 
 def stalled_wave(directory, seconds):
@@ -56,8 +62,6 @@ def verify(directory, returncode):
 
 class DeadlineTests(unittest.TestCase):
     def test_expired_budget_preserves_evidence_without_launching_work(self):
-        from unittest.mock import patch
-
         with tempfile.TemporaryDirectory() as path, patch.object(performance, "OUT", Path(path)):
             result = performance.run_guarded(
                 lambda: self.fail("An expired budget must not launch work"),
@@ -77,6 +81,112 @@ class DeadlineTests(unittest.TestCase):
             self.assertEqual(result.returncode, 124, result.stderr)
             verify(directory, result.returncode)
             self.assertNotIn("synthetic-secret-sentinel", result.stdout + result.stderr)
+
+
+    def test_sampler_write_failure_fails_run_and_preserves_cleanup(self):
+        failed = threading.Event()
+
+        def fail_write(path, data):
+            failed.set()
+            raise OSError("private-sampler-error")
+
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            processes = []
+
+            def work():
+                processes.append(performance.launch(
+                    [sys.executable, "-c", "import time; time.sleep(120)"], directory,
+                    directory / "client.log", actor="Perf01", kind="client"))
+                self.addCleanup(processes[-1].stdin.close)
+                self.assertTrue(failed.wait(5))
+
+            console = StringIO()
+            with (patch.object(performance, "OUT", directory),
+                  patch("performance_diagnostics.write_json", side_effect=fail_write),
+                  redirect_stdout(console), redirect_stderr(console)):
+                result = performance.run_guarded(work, time.monotonic() + 8, {"scenario": "synthetic"})
+            self.assertEqual(result, 1)
+            summary = json.loads((directory / "diagnostics.json").read_text())
+            self.assertEqual(summary["outcome"], "failed")
+            self.assertEqual(summary["sampler"]["status"], "failed")
+            self.assertEqual(summary["cleanup"], "complete")
+            self.assertEqual(processes[0].returncode, -9)
+            self.assertNotIn("private-sampler-error", console.getvalue())
+            self.assertNotIn("private-sampler-error", json.dumps(summary))
+
+    def test_sampler_join_timeout_fails_run_and_preserves_cleanup(self):
+        entered, release, exited = threading.Event(), threading.Event(), threading.Event()
+
+        def stalled_sample(_, stop_event):
+            entered.set()
+            release.wait(10)
+            exited.set()
+
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            processes = []
+
+            def work():
+                self.assertTrue(entered.wait(2))
+                processes.append(performance.launch(
+                    [sys.executable, "-c", "import time; time.sleep(120)"], directory,
+                    directory / "client.log", actor="Perf01", kind="client"))
+                self.addCleanup(processes[-1].stdin.close)
+
+            try:
+                with (patch.object(performance, "OUT", directory),
+                      patch.object(Diagnostics, "sample", stalled_sample)):
+                    result = performance.run_guarded(work, time.monotonic() + 5, {"scenario": "synthetic"})
+            finally:
+                release.set()
+                self.assertTrue(exited.wait(2))
+            self.assertEqual(result, 1)
+            summary = json.loads((directory / "diagnostics.json").read_text())
+            self.assertEqual(summary["outcome"], "failed")
+            self.assertEqual(summary["sampler"]["status"], "join-timeout")
+            self.assertEqual(summary["cleanup"], "complete")
+            self.assertEqual(processes[0].returncode, -9)
+
+
+class ProcessEvidenceTests(unittest.TestCase):
+    def test_archived_queue_stays_with_its_trial_after_work_path_reused(self):
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            capture = Diagnostics(directory, {})
+            ticks = directory / "performance-ticks.tsv"
+            with subprocess.Popen([sys.executable, "-c", "pass"]) as previous:
+                previous.wait()
+                capture.track(previous, "pair-1-baseline", "server", directory / "previous.log", ticks)
+                event = threading.Event()
+                monitor = threading.Thread(target=event.wait, daemon=True)
+                monitor.start()
+                with performance.measurement_evidence(event, monitor, ticks,
+                                                      directory / "pair-1-baseline-ticks.tsv"):
+                    ticks.write_text("100\t3\t1.5\t42\t0\n")
+                ticks.write_text("200\t11\t2.0\t42\t2\n")
+                actors = capture.snapshot()
+            self.assertEqual(actors["pair-1-baseline"]["queue"],
+                             {"timestamp_ms": 100, "tick": 3, "active_transfers": 0})
+
+    def test_version_probes_keep_only_identity_fields(self):
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            for name, line in (
+                    ("java", "OpenJDK Runtime Environment Temurin-25.0.2+10 (build 25.0.2+10)"),
+                    ("gradle", "Gradle 9.7.1")):
+                script = directory / name
+                script.write_text(
+                    '#!/bin/sh\ntest -z "$JAVA_TOOL_OPTIONS" || exit 78\n'
+                    'printf "%s\\n" "Picked up JAVA_TOOL_OPTIONS: private-marker" >&2\n'
+                    f"printf '%s\\n' '{line}' 'unrelated process output'\n")
+                script.chmod(0o700)
+            console = StringIO()
+            with (patch.dict(os.environ, {"PATH": path, "JAVA_TOOL_OPTIONS": "-Dkey=private-marker"}),
+                  redirect_stdout(console), redirect_stderr(console)):
+                versions = performance.tool_versions()
+            self.assertEqual(versions, {"java": "Temurin-25.0.2+10", "gradle": "Gradle 9.7.1"})
+            self.assertEqual(console.getvalue(), "")
 
 
 if __name__ == "__main__":

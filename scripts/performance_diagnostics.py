@@ -176,7 +176,15 @@ class Diagnostics:
                    "milestones": milestones.copy(), "log_updated_ms": log_updated_ms,
                    "last_progress": self.last_event.get(actor, {"stage": "process-launched"})}
             if ticks:
-                tick_tail, _ = tail(ticks)
+                archive = self.directory / f"{actor}-ticks.tsv"
+                tick_tail, archived_ms = tail(archive)
+                if archived_ms is None:
+                    tick_tail, _ = tail(ticks)
+                    # The next trial reuses the live path. Recheck the archive
+                    # after the read so a concurrent handoff wins.
+                    archived_tail, archived_ms = tail(archive)
+                    if archived_ms is not None:
+                        tick_tail = archived_tail
                 rows = re.findall(r"^(\d+)\t(\d+)\t[\d.eE+-]+\t\d+\t(\d+)$", tick_tail, re.M)
                 if rows:
                     timestamp, tick, queue = map(int, rows[-1])

@@ -61,3 +61,21 @@ class PreparationEvidenceTests(unittest.TestCase):
                 self.assertIn("gradle-failure-http-503", stages)
                 self.assertIn("gradle-repository-fabric", stages)
         self.assertIn("gradle-preparation-timeout", self.failed("Busy", timeout=True))
+
+    def test_exact_preparation_labels_only_apply_to_runtime_output(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            log = folder / "client.log"
+            log.write_text("PREPARE MARKER gradle-failure-dns\n"
+                           "PREPARE MARKER gradle-failure-tls extra\n"
+                           "PREPARE MARKER gradle-repository-private\n"
+                           "SMOKE: initialized explicit client driver\n")
+            diagnostics = Diagnostics(folder, {})
+            for kind in ("runtime", "client", "server"):
+                diagnostics.track(type("Process", (), {"pid": 42, "returncode": 1})(), kind, kind, log)
+            results = diagnostics.snapshot()
+            for kind, row in results.items():
+                expected = {"client-driver-ready"}
+                if kind == "runtime":
+                    expected.add("gradle-failure-dns")
+                self.assertEqual(set(row["milestones"]), expected, kind)

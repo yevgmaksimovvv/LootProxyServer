@@ -73,7 +73,7 @@ MARKERS = {
     "client-disconnected": r"SMOKE: disconnected after assertions",
     "client-early-disconnect": r"SMOKE: disconnected before assertions passed",
     "fixture-failure": r"SMOKE FIXTURE FAILURE",
-    "gradle-preparation-timeout": r"CLIENT PREPARE \S+ attempt=[1-3]/3 timed out|^PREPARE MARKER gradle-preparation-timeout$",
+    "gradle-preparation-timeout": r"CLIENT PREPARE \S+ attempt=[1-3]/3 timed out",
     "client-prepare": r"CLIENT PREPARE \S+ attempt=[1-3]/3",
     "client-prepare-ok": r"CLIENT PREPARE OK seconds=[\d.]+",
     "gradle-build-failed": r"BUILD FAILED in \d+",
@@ -82,11 +82,14 @@ MARKERS = {
     "server-disconnected-clients": r"PERF DISCONNECTED \d+",
     "server-stopping": r"Stopping server\b",
 }
+# Keep exact preparation labels out of the pattern scanned over all game logs.
+PREPARATION_MARKERS = {"PREPARE MARKER gradle-preparation-timeout": "gradle-preparation-timeout"}
 for prefix, labels in (("attempt", ("1", "2", "3")), ("failure", (*FAILURE_PATTERNS, "other")),
                        ("repository", REPOSITORIES.values())):
     for label in labels:
         stage = f"gradle-{prefix}-{label}"
-        MARKERS[stage] = rf"^PREPARE MARKER {re.escape(stage)}$"
+        PREPARATION_MARKERS[f"PREPARE MARKER {stage}"] = stage
+
 # Export only locally defined marker names. Child strings can contain credentials,
 # paths, headers, arbitrary escape sequences, or executable workflow commands.
 MARKER = re.compile("|".join(f"(?P<m{i}>{pattern})" for i, pattern in enumerate(MARKERS.values())))
@@ -253,6 +256,12 @@ class Diagnostics:
             milestones = self.progress.setdefault(actor, {})
             markers = []
             for line in output.splitlines():
+                if kind == "runtime" and line in PREPARATION_MARKERS:
+                    stage = PREPARATION_MARKERS[line]
+                    event = {"stage": stage, "log_clock": None}
+                    markers.append(event)
+                    milestones[stage] = event
+                    continue
                 clock_match = LOG_CLOCK.match(line)
                 for match in MARKER.finditer(line):
                     stage = MARKER_NAMES[int(match.lastgroup[1:])]

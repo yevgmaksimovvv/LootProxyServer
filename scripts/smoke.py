@@ -221,6 +221,7 @@ def main():
             options.write("lang:en_us\n")
             if scenario in {"all", "happy-path"}:
                 options.write("tutorialStep:none\n")
+        (client / "lootproxy-smoke-fixtures").touch()
         shutil.copy2(root / "integration/fixtures/enchanted-treasure.json",
                      pack / "data/minecraft/loot_table/chests/buried_treasure.json")
         shutil.copy2(fixture.fixture_jar, fixture.plugins)

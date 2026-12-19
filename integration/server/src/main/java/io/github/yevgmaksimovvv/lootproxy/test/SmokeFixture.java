@@ -18,6 +18,7 @@ public final class SmokeFixture extends JavaPlugin {
     private PerformanceProbe performance;
 
     @Override public void onEnable() {
+        if (Boolean.getBoolean("lootproxy.transport")) new TransportProbe(this);
         if (Boolean.getBoolean("lootproxy.benchmark")) {
             performance = new PerformanceProbe(this);
         }

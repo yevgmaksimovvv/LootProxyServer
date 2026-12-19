@@ -3,6 +3,8 @@ import hashlib
 import pathlib
 import zipfile
 
+from supplement_inventory import verify_supplements
+
 root = pathlib.Path(__file__).resolve().parent.parent
 dist = root / "dist"
 version = next(line.split("=", 1)[1] for line in (root / "native/gradle.properties").read_text().splitlines()
@@ -53,3 +55,8 @@ for name, (prefixes, licenses) in expected.items():
         if not any(entry.endswith(".class") for entry in files):
             raise RuntimeError(f"Empty code archive: {name}")
     print(f"PASS: {name}: checksum, bundled classes and licenses")
+
+verify_supplements(dist / f"LootProxyNative-{version}.jar",
+                   dist / "AdvancedLootInfo-fabric-26.3-2.7.0.jar",
+                   root / "upstream/ali/fabric/src/main/generated")
+print("PASS: 17 ALI supplements match the pinned sources, Native index and Fabric client")

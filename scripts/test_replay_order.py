@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from performance_evaluator import gate_pair, load_pair
+from performance_measurements import validate_transfer_schedule
 from performance_replay import read_json, replay_evaluation
 from test_performance_replay_fixture import write_fixture
 from test_statistical_policy import fixture_budget, write_json
@@ -97,6 +98,48 @@ class ReplayOrderTests(unittest.TestCase):
         waiting["scheduled_send_ms"] -= 1
         self.rejected("Explicit transfer did not respect the scheduled send lead")
 
+    def test_overlap_requires_all_clients_armed_before_release(self):
+        wait = self.phase("transfer-wait", wave="overlap")
+        original = dict(wait)
+        alpha, beta = "perf-PerfAlpha", "perf-PerfBeta"
+        started = wait["started_ms"]
+        token, armed, release = (wait[field] for field in ("arm_token", "armed_ms", "release_ms"))
+        changes = (
+            ("missing arm token", {"arm_token": None}),
+            ("arm predates wait", {"arm_token": started - 1}),
+            ("boolean arm token", {"arm_token": True}),
+            ("client armed before command", {"armed_ms": {**armed, alpha: token - 1}}),
+            ("client armed after release", {"armed_ms": {**armed, beta: release + 1}}),
+            ("boolean readiness", {"armed_ms": {**armed, beta: True}}),
+            ("missing readiness map", {"armed_ms": None}),
+            ("missing client", {"armed_ms": {alpha: armed[alpha]}}),
+            ("unexpected client", {"armed_ms": {**armed, "perf-other": release}}),
+            ("wrong client", {"armed_ms": {alpha: armed[alpha], "perf-other": release}}),
+            ("boolean release timestamp", {"release_ms": True}),
+            ("release lead too short", {"release_ms": release + 1}),
+            ("release lead too long", {"release_ms": release - 1}),
+        )
+        for case, update in changes:
+            with self.subTest(case=case):
+                wait.update(original)
+                wait.update(update)
+                self.rejected("Invalid synchronized overlap schedule")
+
+    def test_old_paired_schema_is_incompatible(self):
+        path = self.root / "environment.json"
+        environment = read_json(path)
+        environment["paired_evidence_schema"] = 1
+        write_json(path, environment)
+        with self.assertRaisesRegex(ValueError, "Incompatible paired evidence schema"):
+            replay_evaluation(self.root, self.candidate, self.budget)
+
+    def test_overlap_requires_arm_elapsed_strictly_inside_monotonic_deadline(self):
+        wait = self.phase("transfer-wait", wave="overlap")
+        for elapsed in (None, True, 0.0, -1, 15_000_000_000, 15_000_000_001):
+            with self.subTest(elapsed=elapsed):
+                wait["arm_elapsed_ns"] = elapsed
+                self.rejected("Invalid synchronized overlap schedule")
+
     def test_wall_clock_alone_does_not_prove_a_sleep(self):
         gc = self.phase("post-gc", trial="pair-1-baseline")
         gc["sampling_elapsed_ns"] -= 1
@@ -136,6 +179,34 @@ class ReplayOrderTests(unittest.TestCase):
         write_json(self.journal, self.records)
         self.assertTrue(gate_pair(replay_evaluation(self.root, self.candidate, self.budget),
                                   require_calibrated=True))
+
+
+class TransferScheduleDeadlineTests(unittest.TestCase):
+    def test_overlap_deadlines_bound_each_stage(self):
+        alpha, beta = "perf-PerfAlpha", "perf-PerfBeta"
+        cooldown = {"ended_ms": 99_900, "ready_monotonic_ns": 12_000_002_000}
+        ready_since = {alpha: 1000, beta: 2000}
+        cases = (
+            ("release exactly at deadline", 115_000, 117_510, 14_999_999_999, True),
+            ("release beyond deadline", 115_001, 117_511, 14_999_999_999, False),
+            ("last client sends exactly at deadline", 100_100, 120_080, 0, True),
+            ("last client sends beyond deadline", 100_100, 120_081, 0, False),
+        )
+        for case, released, beta_send, elapsed, accepted in cases:
+            with self.subTest(case=case):
+                waiting = {
+                    "wave": "overlap", "started_ms": 99_950, "arm_token": 100_000,
+                    "armed_ms": {alpha: 100_020, beta: 100_080}, "release_ms": released,
+                    "scheduled_send_ms": released + 2500, "arm_elapsed_ns": elapsed,
+                    "ready_monotonic_ns": {alpha: 30_000_000_000, beta: 32_000_000_000},
+                }
+                clients = [{"client": alpha, "first_send_ms": released + 2505},
+                           {"client": beta, "first_send_ms": beta_send}]
+                if accepted:
+                    validate_transfer_schedule(cooldown, waiting, clients, ready_since)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Invalid synchronized overlap schedule"):
+                        validate_transfer_schedule(cooldown, waiting, clients, ready_since)
 
 
 if __name__ == "__main__":

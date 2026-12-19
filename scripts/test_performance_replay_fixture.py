@@ -44,7 +44,7 @@ def transfer(journal, wave, names, base, cooldown_end, previously_ready):
     if wave == "overlap":
         synchronization = {"arm_token": cooldown_end + 15,
                            "armed_ms": dict(zip(names, (cooldown_end + 30, cooldown_end + 40))),
-                           "release_ms": cooldown_end + 50}
+                           "release_ms": cooldown_end + 50, "arm_elapsed_ns": 35_000_000}
         scheduled += 50
     phase(journal, "transfer-wave", base, scheduled + 1500, wave=wave, clients=len(names))
     phase(journal, "transfer-cooldown", base + 10, cooldown_end, wave=wave,

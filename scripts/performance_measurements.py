@@ -9,6 +9,8 @@ STEADY_WARMUP_SECONDS = 5
 RELOAD_SETTLE_SECONDS = 3
 POST_GC_SECONDS = 2
 TRANSFER_COOLDOWN_SECONDS = 12
+TRANSFER_ARM_SECONDS = 15
+TRANSFER_ARM_TO_SEND_SECONDS = 20
 TRANSFER_LEAD_MS = 2500
 # The minimum interval enforced by the bridge's TransferQueue for one player.
 SERVER_REQUEST_INTERVAL_MS = 10_000
@@ -48,10 +50,15 @@ def validate_transfer_schedule(cooldown, waiting, clients, ready_since):
         token = waiting.get("arm_token")
         armed = waiting.get("armed_ms")
         released = waiting.get("release_ms")
+        arm_elapsed = waiting.get("arm_elapsed_ns")
         if (len(clients) != 2 or len(names) != 2 or not isinstance(armed, dict) or set(armed) != names
                 or any(type(stamp) is not int for stamp in (started, token, released))
                 or not 0 < started <= token <= released
+                or released - token > TRANSFER_ARM_SECONDS * 1000
+                or type(arm_elapsed) is not int or not 0 <= arm_elapsed < TRANSFER_ARM_SECONDS * NS_PER_SECOND
                 or any(type(stamp) is not int or not token <= stamp <= released for stamp in armed.values())
+                or any(client["first_send_ms"] - armed[client["client"]] > TRANSFER_ARM_TO_SEND_SECONDS * 1000
+                       for client in clients)
                 or scheduled != released + TRANSFER_LEAD_MS):
             raise ValueError("Invalid synchronized overlap schedule")
     observed = waiting.get("ready_monotonic_ns")

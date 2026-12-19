@@ -63,6 +63,12 @@ class PreviewTests(unittest.TestCase):
 
 
 class RetryCycleTests(unittest.TestCase):
+    def test_recovery_requires_two_registrations_even_without_recipe_sync(self):
+        self.assertEqual(smoke.unavailable_sessions("minimal"), (("unavailable", 1), ("unavailable-reconnect", 1)))
+        self.assertEqual(smoke.unavailable_sessions("jrei"), (("unavailable", 2),))
+        with self.assertRaises(ValueError):
+            smoke.unavailable_sessions("other")
+
     def test_requires_two_complete_ordered_cycles(self):
         requests = [f"[ali] Data not ready. Requesting data from server (Attempt {n}/3)" for n in range(1, 4)]
         exhausted = "[ali] CRITICAL: Could not fetch data from server after 3 attempts."

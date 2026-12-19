@@ -26,6 +26,16 @@ JREI_WARNING = r"\[JReiProxyServer\] (Failed to encode REI display [^\r\n]+)"
 LINKAGE_ERROR = r"\b(?:NoSuchFieldError|NoSuchMethodError|LinkageError|IllegalAccessError)\b"
 
 
+def unavailable_sessions(profile):
+    # JRei triggers a second recipe registration on one connection.
+    # Minimal Paper needs a second login to exercise the same two cycles.
+    if profile == "minimal":
+        return (("unavailable", 1), ("unavailable-reconnect", 1))
+    if profile == "jrei":
+        return (("unavailable", 2),)
+    raise ValueError(f"Unknown profile: {profile}")
+
+
 def verify_retry_cycles(output):
     if re.search(rf"{START}|{FINISH}|{INDEX}", output):
         raise RuntimeError("Failed rebuild served ALI data to a new connection")
@@ -148,29 +158,25 @@ def main():
         wait(s, sl, patterns, 120, offset)
 
 
-    def client_phase(phase, unavailable=False):
+    def client_phase(phase, cycles=0):
         print(f"BEGIN {profile}/{scenario}/{phase}", flush=True)
         offset = cl.stat().st_size
         server_offset = sl.stat().st_size
         signal_file(client / "lootproxy-phase.txt", phase)
         wait(c, cl, [rf"SMOKE: joined isolated Paper \[{phase}\]"], 90, offset)
         fresh = rf"SMOKE: fresh JEI runtime \d+ \[{phase}\]"
-        if unavailable:
-            # JEI restarts on recipe updates. Each registration can block the render
-            # thread for three 30-second ALI requests, twice on this connection.
-            # Allow both cycles plus startup overhead, but require a real client tick
-            # with a completed, empty JEI runtime, not merely a timeout log.
-            wait(c, cl, [rf"(?s){EXHAUSTED}.*{EXHAUSTED}.*{fresh}",
+        if cycles:
+            # Require a fresh, empty JEI runtime after the final exhausted attempt.
+            exhausted = (EXHAUSTED + ".*") * cycles
+            wait(c, cl, [rf"(?s){exhausted}{fresh}",
                          rf"NATIVE SMOKE PASS: ALI unavailable \[{phase}\]"], 240, offset)
-            output = cl.read_bytes()[offset:].decode(errors="replace")
-            verify_retry_cycles(output)
         else:
             wait(c, cl, [rf"(?s){REQUEST}.*{START}.*{FINISH}", INDEX, fresh,
                          rf"NATIVE SMOKE PASS: ALI JEI parity fixtures \[{phase}\]"], 120, offset)
         for log, start in ((cl, offset), (sl, server_offset)):
             if re.search(LINKAGE_ERROR, log.read_bytes()[start:].decode(errors="replace")):
                 raise RuntimeError(f"{log.name}: linkage failure in {phase}")
-        result = "two exhausted ALI request cycles and empty JEI" if unavailable else "fresh ALI request and JEI assertions"
+        result = f"{cycles} exhausted ALI cycle(s) and empty JEI" if cycles else "fresh ALI request and JEI assertions"
         print(f"PASS {profile}/{scenario}/{phase}: {result}", flush=True)
 
 
@@ -288,8 +294,11 @@ def main():
             server_command("fail", [rf"Native ALI snapshot unavailable state=unavailable generation={failed_generation}\b"
                                     r".*bytes=0\b.*activeTransfers=0 retries=0\b",
                                     r"SMOKE FIXTURE: failed rebuild discarded snapshot and pending transfer"])
-            client_phase("unavailable", unavailable=True)
-            disconnect("unavailable")
+            failed_offset = cl.stat().st_size
+            for phase, cycles in unavailable_sessions(profile):
+                client_phase(phase, cycles)
+                disconnect(phase)
+            verify_retry_cycles(cl.read_bytes()[failed_offset:].decode(errors="replace"))
             server_command("recover", [ready_snapshot(failed_generation + 1)])
             client_phase("recovery")
             disconnect("recovery")

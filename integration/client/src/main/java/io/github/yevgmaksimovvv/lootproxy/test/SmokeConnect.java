@@ -90,7 +90,7 @@ public final class SmokeConnect implements ClientModInitializer {
                     }
                 }
             }
-            if (joined && "unavailable".equals(phase)) {
+            if (joined && ("unavailable".equals(phase) || "unavailable-reconnect".equals(phase))) {
                 if (JeiProbe.generation() > previousGeneration && JeiProbe.verifyUnavailable()) {
                     previousGeneration = JeiProbe.generation();
                     passed = true;

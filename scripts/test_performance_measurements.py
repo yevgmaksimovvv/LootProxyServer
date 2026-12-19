@@ -104,9 +104,11 @@ class ProbeLogTests(unittest.TestCase):
                         print(f"PERF INITIAL READY {phase} 33000", file=out)
                         print(f"NATIVE SMOKE PASS: ALI JEI parity fixtures [{phase}]", file=out)
                     else:
-                        print("PERF REQUEST Perf01 50001", file=requests)
-                        print("PERF SEND 50000 1", file=out)
-                        print(f"PERF COMPLETE 50000 50100 1 100 {digest} 8 observed_ms=82000", file=out)
+                        scheduled = int(phase)
+                        print(f"PERF REQUEST Perf01 {scheduled + 1}", file=requests)
+                        print(f"PERF SEND {scheduled} 1", file=out)
+                        print(f"PERF COMPLETE {scheduled} {scheduled + 100} 1 100 {digest} 8 "
+                              f"observed_ms={scheduled + 32000}", file=out)
 
             with patch.multiple(performance, create=True, OUT=root, journal=journal, signal_file=signal, network={}):
                 for receipt, expected in (("1099", 1099), ("unavailable", None)):
@@ -116,11 +118,11 @@ class ProbeLogTests(unittest.TestCase):
                     self.assertEqual(client["data_observed_ms"], 32000)
                     self.assertEqual(client["jei_ready_ms"], 33000)
                     self.assertEqual(group["server_requests"], [("Perf01", "1000")])
-                self.assertEqual(performance.transfers(clients, "expanded", server, {project.name: -100}),
-                                 (50000, 50100))
+                send, complete = performance.transfers(clients, "expanded", server, {project.name: 0})
+                self.assertEqual(complete - send, 100)
                 data = performance.network["expanded"]["clients"][0]
                 self.assertEqual(data["completion_seconds"], 0.1)
-                self.assertEqual(data["data_observed_ms"], 82000)
+                self.assertEqual(data["data_observed_ms"] - send, 32000)
 
 
 class MatchedMemoryTests(unittest.TestCase):

@@ -25,8 +25,12 @@ from ci_artifact import sha256
 from benchmark_wave import WaveFailure, wait_wave, stop_groups
 from concurrency_evaluator import evaluate_concurrency
 from performance_evidence import PhaseEvidence, directory_bytes
-from performance_measurements import (MEASUREMENT_SCHEMA, RSS_PADDING_MS, memory_metrics,
-                                      paired_metric, read_rss, read_ticks, reload_check, reload_metrics, window)
+from performance_measurements import (MEASUREMENT_SCHEMA, NS_PER_SECOND, POST_GC_SECONDS,
+                                      RELOAD_SETTLE_SECONDS, RSS_PADDING_MS, STEADY_WARMUP_SECONDS,
+                                      TRANSFER_LEAD_MS, memory_metrics, paired_metric, read_rss, read_ticks,
+                                      reload_check, reload_metrics, transfer_cooldown_deadline,
+                                      validate_paired_delays, validate_request_spacing,
+                                      validate_transfer_schedule, window)
 from performance_diagnostics import DeadlineExceeded, Diagnostics, WorkDeadline, write_json
 from performance_replay import EVIDENCE_SCHEMA
 
@@ -44,6 +48,12 @@ network = {}
 
 def now():
     return time.time_ns() // 1_000_000
+
+
+def measured_sleep(seconds):
+    started = time.monotonic_ns()
+    time.sleep(seconds)
+    return time.monotonic_ns() - started
 
 
 def save(name, value):
@@ -320,30 +330,34 @@ def client_start_wave(clients, projects):
                  for (proc, log, project), offset in zip(clients, offsets)]
         await_clients(record, waits, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180,
                       deadline=started+180)
-    return launch, {project.name: time.monotonic() for _, _, project in clients}
+        record["ready_monotonic_ns"] = time.monotonic_ns()
+    return launch, {project.name: record["ready_monotonic_ns"] for _, _, project in clients}
 
 
 def transfers(clients, label, server_log, ready_since):
     # Completion was observed after server request acceptance. Retain the conservative
     # 12-second cooldown allowance, but credit elapsed idle time instead of sleeping twice.
-    with journal.phase("transfer-cooldown", wave=label) as record:
-        remaining = max(0, max(ready_since[project.name] for _, _, project in clients)
-                        + 12 - time.monotonic())
-        record["remaining_seconds"] = remaining
-        time.sleep(remaining)
+    with journal.phase("transfer-cooldown", wave=label) as cooldown:
+        names = [project.name for _, _, project in clients]
+        ready = {name: ready_since[name] for name in names}
+        target_ns = transfer_cooldown_deadline(ready, names)
+        remaining_ns = max(0, target_ns - time.monotonic_ns())
+        cooldown["remaining_seconds"] = remaining_ns / NS_PER_SECOND
+        time.sleep(cooldown["remaining_seconds"])
+        cooldown["ready_monotonic_ns"] = time.monotonic_ns()
     deadline = time.monotonic() + 110
-    start = now() + 2500
+    start = now() + TRANSFER_LEAD_MS
     offsets = [log.stat().st_size for _, log, _ in clients]
     server_offset = server_log.stat().st_size
     for _, _, project in clients:
         signal_file(project / "run/performance-request.txt", str(start))
-    with journal.phase("transfer-wait", wave=label, deadline_seconds=110) as record:
+    with journal.phase("transfer-wait", wave=label, deadline_seconds=110, scheduled_send_ms=start) as record:
         def observed(name, match, data):
             a, b, attempts, size, digest, entries, observed_ms = match.groups()
             sends = re.findall(r"PERF SEND (\d+) (\d+)", data)
             if not sends:
                 raise RuntimeError(f"Missing original send evidence for {name}")
-            ready_since[name] = time.monotonic()
+            ready_since[name] = time.monotonic_ns()
             return {
                 "client": name, "first_send_ms": int(sends[0][0]),
                 "last_send_ms": int(a), "complete_ms": int(b), "data_observed_ms": int(observed_ms),
@@ -358,6 +372,8 @@ def transfers(clients, label, server_log, ready_since):
         measurements = [completed[project.name] for _, _, project in clients]
         requests = re.findall(r"PERF REQUEST (\S+) (\d+)", server_log.read_bytes()[server_offset:].decode(errors="replace"))
         record["server_requests"] = requests
+        record["ready_monotonic_ns"] = {name: ready_since[name] for name in names}
+        validate_transfer_schedule(cooldown, record, measurements, ready)
     measurements = [{**row, "completion_seconds": (row["complete_ms"] - row["first_send_ms"]) / 1000}
                     for row in measurements]
     if len(set(m["sha256"] for m in measurements)) != 1:
@@ -407,21 +423,22 @@ def run_trial(template, label, enabled, with_clients=False):
             startup, version, snapshot, ready = wait_ready(proc, log, enabled)
             record_startup.update(event_ms=startup, publication_ms=ready, snapshot_bytes_chunks_ms=snapshot,
                                   paper=version)
-        with journal.phase("steady", trial=label) as record:
-            time.sleep(5)
+        with journal.phase("steady", trial=label) as steady:
+            steady["warmup_elapsed_ns"] = measured_sleep(STEADY_WARMUP_SECONDS)
             start = now()
-            phases["steady"] = record["tick_bounds_ms"] = [start, start + STEADY_SECONDS * 1000]
+            phases["steady"] = steady["tick_bounds_ms"] = [start, start + STEADY_SECONDS * 1000]
             time.sleep(STEADY_SECONDS)
         reload_record = reload_server(proc, log, directory, label, enabled)
         reloaded = reload_record["snapshot_bytes_chunks_ms"]
-        time.sleep(3)
+        settled_ns = measured_sleep(RELOAD_SETTLE_SECONDS)
         # Close the identical post-GC stage before launching clients or stopping Paper.
-        with journal.phase("post-gc", trial=label) as gc:
+        with journal.phase("post-gc", trial=label, reload_settle_elapsed_ns=settled_ns) as gc:
             gc_log = subprocess.check_output(["jcmd", str(proc.pid), "GC.run"], text=True, timeout=30)
             if "Command executed successfully" not in gc_log:
                 raise RuntimeError("Unable to measure post-GC heap: " + gc_log)
             gc["gc_start_ms"] = now()
-            time.sleep(2)
+            gc["sampling_elapsed_ns"] = measured_sleep(POST_GC_SECONDS)
+        validate_paired_delays(steady, reload_record, gc)
         launch_ms = None
         if with_clients:
             launch_ms, ready_since = client_start_wave(clients, client_projects)
@@ -433,6 +450,7 @@ def run_trial(template, label, enabled, with_clients=False):
                 phases["single_transfer"] = transfers(clients[:1], "single", log, ready_since)
             with journal.phase("transfer-wave", wave="overlap", clients=2):
                 phases["two_transfers"] = transfers(clients, "overlap", log, ready_since)
+            validate_request_spacing(network)
             time.sleep(2)
         with journal.phase("trial-cleanup", trial=label) as cleanup:
             stop_owned_groups([(project.name, client) for client, _, project in clients])
@@ -643,7 +661,7 @@ def run_concurrency(count, candidate):
             save("concurrency.json", evidence)
             start = now()
             row["initial"] = initial_sync(clients, phase, log)
-            ready_since = {project.name: time.monotonic() for _, _, project in clients}
+            ready_since = {project.name: time.monotonic_ns() for _, _, project in clients}
             bounds[(mode, "initial")] = (start, max(c["jei_ready_ms"] for c in row["initial"]["clients"]))
             save("concurrency.json", evidence)
             with journal.phase("transfer-wave", wave=mode, clients=count):

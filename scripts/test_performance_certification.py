@@ -79,7 +79,7 @@ class CertificationTests(unittest.TestCase):
                 env = json.loads((self.evidence / "environment.json").read_text())
                 original_env = dict(env)
                 if case == "noisy":
-                    current[0]["process_peak_rss_kib"] += 1
+                    current[0]["common_peak_rss_kib"] += 1
                 elif case == "regression":
                     for row in current:
                         if row["enabled"]:
@@ -106,7 +106,7 @@ class CertificationTests(unittest.TestCase):
         import subprocess
         import sys
         trials = json.loads((self.evidence / "trials.json").read_text())
-        trials[0]["process_peak_rss_kib"] += 1
+        trials[0]["common_peak_rss_kib"] += 1
         write_json(self.evidence / "trials.json", trials)
         command = [sys.executable, str(Path(__file__).with_name("performance_evaluator.py")),
                    "--results", str(self.evidence), "--candidate-sha", self.candidate,

@@ -1,0 +1,41 @@
+# Benchmark measurement schema 2
+
+Use `measurement_schema: 2` in the environment, each paired trial, the capacity report and the budget profile identity. The budget container still uses format 1. Its historical profiles with lifetime `peak_rss_kib` are **uncalibrated** for these measurements. New references must use `common_peak_rss_kib`, match the runner and fixture, and exclude the candidate under test.
+
+## Time and samples
+
+Timestamps use Unix milliseconds on the same host. The monotonic wave deadlines remain independent of measurement timestamps. Each `*-ticks.tsv` line records end time, tick number, duration in ms, used heap bytes and active queue depth. Each `*-rss.tsv` line records sample time, current RSS and the process high-water mark in KiB.
+
+For each window, include tick ends on **both** `tick_bounds_ms` limits. Calculate queue depth, heap and MSPT from just these ticks. Select current RSS separately using inclusive `rss_bounds_ms`. Reload and transfer windows, including initial sync, pad only RSS by 200 ms per side to accommodate the sampling cadence. Steady and two-client idle have no padding. A missing series fails the measurement.
+
+Each distribution reports its own count, median, maximum and nearest-rank p95 and p99. For percentile p, sort ascending and use one-based rank `ceil(p × n)`. Observed TPS is `1000 × (n − 1) / tick_span_ms`. The span runs from the first to the last selected tick end. TPS is unavailable for zero elapsed time, including single-tick windows.
+
+| Phase | First boundary | Last boundary |
+| --- | --- | --- |
+| Reload | Harness command timestamp | First tick end at or after observed publication, or at or after the resource event for baseline |
+| Initial sync | Harness start before signaling clients | Last successful JEI parity observation |
+| Explicit transfer | First client send | Last successful ACI completion |
+
+The `reload` record separates command, resource event, first tick at or after the event, snapshot publication observed by the tick-end probe, logged rebuild duration, window end and worst tick duration. Publication and rebuild are null on baseline. Reload-to-ready ends at observed publication or the first baseline tick after the event. The expanded capacity reload must finish before initial sync. The worst tick includes other server work and host contention.
+
+## Transfer evidence
+
+The test client attaches a synchronous completion callback to ACI's data promise before connecting or explicitly sending. ACI completion measures the assembled payload becoming available. The next client tick reports `data_observed_ms`. Initial sync additionally records `jei_ready_ms` after parity checks. Explicit requests check the original decoder and do not repeat JEI registration.
+
+The initial receipt is `aci_complete_ms` in the raw client record and `complete_ms` in the evaluation. Explicit records use `complete_ms` throughout. Server request timestamps stay separate. Initial duration starts at the first server request, explicit duration at the first send. If ACI replaced the initial promise or it had already completed, the receipt, duration and dependent aggregate statistics remain null. An observation under 30 seconds establishes an upper bound. A later observation without a receipt leaves the first-attempt deadline unverified and blocks acceptance. Only upstream timeout evidence counts as an initial timeout. Retries always fail.
+
+## Matched memory
+
+Compare three counterbalanced expanded-fixture pairs. For each metric, subtract baseline from enabled **within each pair** and report the median of those three differences.
+
+For Paper, `common_rss_bounds_ms` starts at process launch and ends when the two-second post-GC stage closes, before any client launch or cleanup. Common, post-GC and client RSS intervals include the start and **exclude** the end. Use the maximum third column within the common interval. Linux [VmHWM](https://docs.kernel.org/filesystems/proc.html) records a process peak that can reflect earlier allocations. It cannot isolate a later stage by subtraction. Use the maximum sampled value, preserving earlier spikes.
+
+Retain the sample count, last common current RSS, first post-GC current RSS and heap, full sampled lifetime high-water mark and client-stage current RSS distribution separately. Only the last enabled trial has a client interval, from launch through the start of cleanup. Missing common, post-GC or required client samples and inconsistent boundaries fail the measurement.
+
+## Decision and replay
+
+- **Operational checks block acceptance.** Require complete evidence, successful cleanup, parity, matching payloads, real overlap, first-attempt completion strictly under 30 seconds, and a steady median p95 below 50 ms for both modes. A saturated baseline blocks acceptance without attributing the stall to the bridge. The hosted matrix requires both fixtures and all 1, 2, 5 and 10 client jobs.
+- **Reload diagnostics** flag each maximum above 1,000 ms, including baseline. Review every exceedance separately before controlled calibration. This engineering target is independent of steady p95 and has no certification authority.
+- **Statistical checks** are diagnostic on hosted CI. Controlled certification additionally requires a calibrated PASS. No old profile is automatically converted.
+
+To reproduce the numeric fixtures and deadline checks from the repository root, run `python3.11 -m unittest discover -s scripts -p 'test_*.py'`. For a recorded run, use the phase markers, bounds and raw TSV files with the reductions above. The original [audit run](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49568179736) predates the new completion markers and cannot certify this schema.

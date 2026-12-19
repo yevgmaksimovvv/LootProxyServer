@@ -3,7 +3,6 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import json
-import math
 import os
 import pathlib
 import random
@@ -25,6 +24,8 @@ from client_runtime import BENCHMARK_USERNAME, benchmark_command, load_benchmark
 from benchmark_wave import WaveFailure, wait_wave, stop_groups
 from concurrency_evaluator import evaluate_concurrency
 from performance_evidence import PhaseEvidence, directory_bytes
+from performance_measurements import (MEASUREMENT_SCHEMA, RSS_PADDING_MS, memory_metrics,
+                                      paired_metric, read_rss, read_ticks, reload_check, reload_metrics, window)
 from performance_diagnostics import DeadlineExceeded, Diagnostics, WorkDeadline, write_json
 
 JAVA_FLAGS = ["-Xms1g", "-Xmx3g", "-Dlootproxy.benchmark=true", "-Ddisable.watchdog=true"]
@@ -33,7 +34,7 @@ STEADY_SECONDS = 15
 EXTRA_TABLES = 1536
 SEED = 10
 SNAPSHOT = r"Native ALI snapshot ready: (\d+) compressed bytes, (\d+) chunks, (\d+) ms"
-COMPLETE = r"PERF COMPLETE (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) (\d+)"
+COMPLETE = r"PERF COMPLETE (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) (\d+) observed_ms=(\d+)"
 children = {}
 results = []
 network = {}
@@ -182,32 +183,6 @@ def monitor_rss(process, destination, stop_event):
             stop_event.wait(0.2)
 
 
-def distribution(values):
-    if not values:
-        raise RuntimeError("Empty measurement window")
-    ordered = sorted(values)
-    return {"n": len(values), "median": statistics.median(values),
-            "p95": ordered[math.ceil(0.95 * len(values)) - 1],
-            "p99": ordered[math.ceil(0.99 * len(values)) - 1], "max": ordered[-1]}
-
-
-def window(ticks, rss, start, end):
-    selected = [r for r in ticks if start <= r[0] <= end]
-    memory = [r for r in rss if start <= r[0] <= end]
-    if not selected:
-        raise RuntimeError(f"No ticks in window {start}..{end}")
-    return {"mspt": distribution([r[2] for r in selected]),
-            "observed_tps": ((selected[-1][1] - selected[0][1]) * 1000 / max(1, selected[-1][0] - selected[0][0])) if len(selected) > 1 else None,
-            "heap_used_bytes": distribution([r[3] for r in selected]),
-            "rss_kib": distribution([r[1] for r in memory]) if memory else None,
-            "max_active_transfers": max(r[4] for r in selected)}
-
-
-def read_ticks(path):
-    return [(int(a), int(b), float(c), int(d), int(e))
-            for a, b, c, d, e in (line.split("\t") for line in path.read_text().splitlines())]
-
-
 def wait_ready(process, log, enabled):
     startup = await_log(process, log, r"PERF STARTUP (\d+) ([^\n]+)", 240)
     if not re.match(r"26\.3-272\b", startup[2]):
@@ -223,7 +198,7 @@ def start_server(directory, label, enabled):
     log = WORK / "logs" / (label + ".log")
     process_start = now()
     command = server_command(paper, JAVA_FLAGS, fixture.agent if enabled else None)
-    with journal.phase("paper-launch", actor=label):
+    with journal.phase("paper-launch", actor=label, process_start_ms=process_start):
         proc = launch(command, directory, log, actor=label, kind="server",
                       ticks=directory / "performance-ticks.tsv")
     return proc, log, process_start
@@ -315,6 +290,7 @@ def client_start_wave(clients, projects):
         waits = [(project.name, proc, log, 0) for proc, log, project in clients]
         await_clients(record, waits, r"SMOKE: initialized explicit client driver", 240,
                       deadline=deadline)
+    launch = record["started_ms"]
     with journal.phase("client-initial-wave", clients=len(clients), deadline_seconds=180) as record:
         started = time.monotonic()
         offsets = [log.stat().st_size for _, log, _ in clients]
@@ -324,7 +300,7 @@ def client_start_wave(clients, projects):
                  for (proc, log, project), offset in zip(clients, offsets)]
         await_clients(record, waits, r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]", 180,
                       deadline=started+180)
-    return {project.name: time.monotonic() for _, _, project in clients}
+    return launch, {project.name: time.monotonic() for _, _, project in clients}
 
 
 def transfers(clients, label, server_log, ready_since):
@@ -343,14 +319,14 @@ def transfers(clients, label, server_log, ready_since):
         signal_file(project / "run/performance-request.txt", str(start))
     with journal.phase("transfer-wait", wave=label, deadline_seconds=110) as record:
         def observed(name, match, data):
-            a, b, attempts, size, digest, entries = match.groups()
+            a, b, attempts, size, digest, entries, observed_ms = match.groups()
             sends = re.findall(r"PERF SEND (\d+) (\d+)", data)
             if not sends:
                 raise RuntimeError(f"Missing original send evidence for {name}")
             ready_since[name] = time.monotonic()
             return {
                 "client": name, "first_send_ms": int(sends[0][0]),
-                "last_send_ms": int(a), "complete_ms": int(b),
+                "last_send_ms": int(a), "complete_ms": int(b), "data_observed_ms": int(observed_ms),
                 "attempts": int(attempts), "bytes": int(size), "sha256": digest,
                 "decoded_loot_entries": int(entries), "sends": sends,
                 "completion_seconds": (int(b) - int(sends[0][0])) / 1000}
@@ -371,6 +347,25 @@ def transfers(clients, label, server_log, ready_since):
     return min(m["first_send_ms"] for m in measurements), max(m["complete_ms"] for m in measurements)
 
 
+def reload_server(proc, log, directory, label, enabled):
+    with journal.phase("reload", trial=label, enabled=enabled) as record:
+        offset = log.stat().st_size
+        record["command_ms"] = now()
+        signal_file(directory / "lootproxy-command.txt", "reload")
+        record["event_ms"] = int(await_log(proc, log, r"PERF RELOAD (\d+)", 120, offset)[1])
+        snapshot = list(map(int, await_log(proc, log, SNAPSHOT, 120, offset).groups())) if enabled else None
+        record["snapshot_bytes_chunks_ms"] = snapshot
+        record["publication_ms"] = (int(await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 120, offset)[1])
+                                    if enabled else None)
+    return record
+
+
+def measured_reload(ticks, rss, record):
+    snapshot = record["snapshot_bytes_chunks_ms"]
+    return reload_metrics(ticks, rss, record["command_ms"], record["event_ms"], record["publication_ms"],
+                          snapshot[2] if snapshot else None)
+
+
 def run_trial(template, label, enabled, with_clients=False):
     directory = WORK / "trial"
     reset_owned_directory(directory, ROOT)
@@ -388,56 +383,58 @@ def run_trial(template, label, enabled, with_clients=False):
                               OUT / (label + "-ticks.tsv")):
         with journal.phase("paper-startup", trial=label, enabled=enabled) as record:
             startup, version, snapshot, ready = wait_ready(proc, log, enabled)
-            record["snapshot_bytes_chunks_ms"] = snapshot
-        with journal.phase("steady", trial=label):
+            record.update(event_ms=startup, publication_ms=ready, snapshot_bytes_chunks_ms=snapshot, paper=version)
+        with journal.phase("steady", trial=label) as record:
             time.sleep(5)
-            phases["steady"] = (now(), now() + STEADY_SECONDS * 1000)
+            start = now()
+            phases["steady"] = record["tick_bounds_ms"] = [start, start + STEADY_SECONDS * 1000]
             time.sleep(STEADY_SECONDS)
-        with journal.phase("reload", trial=label, enabled=enabled) as record:
-            offset = log.stat().st_size
-            reload_start = now()
-            signal_file(directory / "lootproxy-command.txt", "reload")
-            reload_event = int(await_log(proc, log, r"PERF RELOAD (\d+)", 120, offset)[1])
-            reloaded = list(map(int, await_log(proc, log, SNAPSHOT, 120, offset).groups())) if enabled else None
-            reload_ready = int(await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 120, offset)[1]) if enabled else None
-            record["snapshot_bytes_chunks_ms"] = reloaded
+        reload_record = reload_server(proc, log, directory, label, enabled)
+        reloaded = reload_record["snapshot_bytes_chunks_ms"]
         time.sleep(3)
-        # Explicit GC after the timed windows, identical for both configurations.
-        gc_log = subprocess.check_output(["jcmd", str(proc.pid), "GC.run"], text=True, timeout=30)
-        if "Command executed successfully" not in gc_log:
-            raise RuntimeError("Unable to measure post-GC heap: " + gc_log)
-        gc_start = now()
-        time.sleep(2)
-        gc_end = now()
+        # Close the identical post-GC stage before launching clients or stopping Paper.
+        with journal.phase("post-gc", trial=label) as gc:
+            gc_log = subprocess.check_output(["jcmd", str(proc.pid), "GC.run"], text=True, timeout=30)
+            if "Command executed successfully" not in gc_log:
+                raise RuntimeError("Unable to measure post-GC heap: " + gc_log)
+            gc["gc_start_ms"] = now()
+            time.sleep(2)
+        launch_ms = None
         if with_clients:
-            ready_since = client_start_wave(clients, client_projects)
-            phases["two_client_idle"] = (now(), now() + STEADY_SECONDS * 1000)
-            time.sleep(STEADY_SECONDS)
+            launch_ms, ready_since = client_start_wave(clients, client_projects)
+            with journal.phase("two-client-idle", trial=label) as record:
+                start = now()
+                phases["two_client_idle"] = record["tick_bounds_ms"] = [start, start + STEADY_SECONDS * 1000]
+                time.sleep(STEADY_SECONDS)
             with journal.phase("transfer-wave", wave="single", clients=1):
                 phases["single_transfer"] = transfers(clients[:1], "single", log, ready_since)
             with journal.phase("transfer-wave", wave="overlap", clients=2):
                 phases["two_transfers"] = transfers(clients, "overlap", log, ready_since)
             time.sleep(2)
-        with journal.phase("trial-cleanup", trial=label):
+        with journal.phase("trial-cleanup", trial=label) as cleanup:
             stop_owned_groups([(project.name, client) for client, _, project in clients])
             stop(proc, server=True)
     ticks = read_ticks(OUT / (label + "-ticks.tsv"))
-    rss = [list(map(int, line.split("\t"))) for line in rss_path.read_text().splitlines()]
+    rss = read_rss(rss_path)
     first_tick = next(row[0] for row in ticks if row[0] >= startup)
-    reload_tick = next(row[0] for row in ticks if row[0] >= reload_event)
-    gc_heap = next(row[3] for row in ticks if gc_start <= row[0] <= gc_end)
-    gc_rss = next(row[1] for row in rss if gc_start <= row[0] <= gc_end)
-    metrics = {"trial": label, "enabled": enabled, "paper": version,
+    reload, sample = measured_reload(ticks, rss, reload_record)
+    reload_start = reload["command_ms"]
+    gc_start, common_end = gc["gc_start_ms"], gc["ended_ms"]
+    memory = memory_metrics(rss, started, gc_start, common_end, launch_ms, cleanup["started_ms"])
+    gc_heap = next(row[3] for row in ticks if gc_start <= row[0] < common_end)
+    windows = {name: window(ticks, rss, *times, rss_padding=RSS_PADDING_MS if "transfer" in name else 0)
+               for name, times in phases.items()}
+    windows["reload"] = sample
+    metrics = {"measurement_schema": MEASUREMENT_SCHEMA, "trial": label, "enabled": enabled, "paper": version,
                "startup_event_ms": startup - started, "startup_first_tick_ms": first_tick - started,
                "startup_ready_ms": (ready or first_tick) - started,
-               "snapshot_startup_bytes_chunks_ms": snapshot, "reload_event_ms": reload_event - reload_start,
-               "reload_first_tick_ms": reload_tick - reload_start,
-               "reload_ready_ms": (reload_ready or reload_tick) - reload_start,
-               "post_gc_used_heap_bytes": gc_heap, "post_gc_rss_kib": gc_rss,
+               "snapshot_startup_bytes_chunks_ms": snapshot, "reload": reload,
+               "reload_event_ms": reload["event_ms"] - reload_start,
+               "reload_first_tick_ms": reload["first_tick_ms"] - reload_start,
+               "reload_ready_ms": (reload["publication_ms"] or reload["first_tick_ms"]) - reload_start,
+               "post_gc_used_heap_bytes": gc_heap, **memory,
                "sampled_peak_heap_bytes": max(r[3] for r in ticks),
-               "snapshot_reload_bytes_chunks_ms": reloaded,
-               "process_peak_rss_kib": max(r[2] for r in rss),
-               "windows": {name: window(ticks, rss, *bounds) for name, bounds in phases.items()}}
+               "snapshot_reload_bytes_chunks_ms": reloaded, "windows": windows}
     results.append(metrics)
     save("trials.json", results)
     print(json.dumps(metrics), flush=True)
@@ -462,6 +459,8 @@ def report():
         ("Startup to ready, ms", lambda r: r["startup_ready_ms"]),
         ("Resource reload event, ms", lambda r: r["reload_event_ms"]),
         ("Reload to ready, ms", lambda r: r["reload_ready_ms"]),
+        ("Worst reload tick, ms", lambda r: r["reload"]["worst_tick_ms"]),
+        ("Common peak RSS KiB", lambda r: r["common_peak_rss_kib"]),
         ("Steady median MSPT", lambda r: r["windows"]["steady"]["mspt"]["median"]),
         ("Steady p95 MSPT", lambda r: r["windows"]["steady"]["mspt"]["p95"]),
         ("Steady p99 MSPT", lambda r: r["windows"]["steady"]["mspt"]["p99"]),
@@ -489,9 +488,15 @@ def report():
         small = re.search(SNAPSHOT, smoke_log.read_text())
         if small:
             lines.append(f"\nOrdinary smoke fixture: {small[1]} bytes, {small[2]} chunks (different launch configuration; size comparison only).")
-    delta = statistics.median(r["reload_ready_ms"] for r in enabled) - statistics.median(r["reload_ready_ms"] for r in baseline)
-    lines.append(f"\nObserved median reload-to-ready difference: {delta:.0f} ms. Investigate snapshot rebuild on the tick thread if this overhead exceeds the deployment\'s reload budget. The network envelope is limited to the tested fixture and two original clients; larger simulations can exceed the upstream timeout.")
-    lines.append("\nSee docs/performance.md for methodology and limitations.")
+    rows = {r["trial"]: r for r in results}
+    delta = paired_metric(rows, lambda r: r["reload_ready_ms"])["median_delta"]
+    check = reload_check({label: r["reload"]["worst_tick_ms"] for label, r in rows.items()})
+    lines.append(f"\nMedian within-pair reload-to-ready difference {delta:+.0f} ms.")
+    lines.append(f"\nReload target (diagnostic) {check['target_ms']} ms. Exceeded by {check['exceeded']}.")
+    lines.append("\nOperational acceptance requires complete evidence, parity, overlap, first-attempt "
+                 "completion under 30 s and steady median p95 below 50 ms for both modes. "
+                 "Hosted statistical results are diagnostic. Certification also requires calibrated PASS.")
+    lines.append("\nSee docs/measurement-windows.md for methodology and limitations.")
     (OUT / "report.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines), flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -508,15 +513,16 @@ def initial_sync(clients, phase, server_log):
     for _, _, project in clients:
         signal_file(project / "run/lootproxy-phase.txt", phase)
     escaped = re.escape(phase)
-    pattern = (rf"(?s)PERF INITIAL DATA {escaped} (\d+) (\d+) ([0-9a-f]{{64}}).*?"
+    pattern = (rf"(?s)PERF INITIAL DATA {escaped} (\d+) (\d+) ([0-9a-f]{{64}}) aci_ms=(\d+|unavailable).*?"
                rf"PERF INITIAL READY {escaped} (\d+).*?NATIVE SMOKE PASS: ALI JEI parity fixtures \[{escaped}\]")
     with journal.phase("initial-wave", wave=phase, deadline_seconds=180) as record:
         def observed(name, match, data):
             if "Finished receiving data" not in data:
                 raise RuntimeError(f"No original ALI receive evidence for {name}")
-            timestamp, size, digest, ready = match.groups()
+            timestamp, size, digest, completed_ms, ready = match.groups()
             return {
                 "client": name, "bytes": int(size), "sha256": digest,
+                "aci_complete_ms": None if completed_ms == "unavailable" else int(completed_ms),
                 "data_observed_ms": int(timestamp), "jei_ready_ms": int(ready),
                 "upstream_attempts": len(re.findall(r"Data not ready\. Requesting data from server \(Attempt \d+/3\)", data)),
                 "upstream_timeouts": data.count("Timeout while waiting for server data")}
@@ -560,7 +566,8 @@ def run_concurrency(count, candidate):
     launch_runtime["jvm_args"] = [arg for arg in launch_runtime["jvm_args"]
                                  if not arg.startswith(("-Xms", "-Xmx"))] + ["-Xms384m", "-Xmx1g"]
     shutil.copy2(fixture.fixture_jar, fixture.plugins)
-    evidence = {"candidate": candidate, "count": count, "status": "incomplete",
+    evidence = {"measurement_schema": MEASUREMENT_SCHEMA, "candidate": candidate, "count": count,
+                "status": "incomplete",
                 "vanilla": None, "fixtures": {}}
     save("concurrency.json", evidence)
     if count == 1:
@@ -596,11 +603,8 @@ def run_concurrency(count, candidate):
             if mode == "expanded":
                 with journal.phase("expanded-fixture", extra_tables=EXTRA_TABLES):
                     extra_fixture()
-                    offset = log.stat().st_size
-                    signal_file(fixture.server / "lootproxy-command.txt", "reload")
-                    await_log(proc, log, r"PERF RELOAD (\d+)", 120, offset)
-                    snapshot = list(map(int, await_log(proc, log, SNAPSHOT, 120, offset).groups()))
-                    await_log(proc, log, r"PERF SNAPSHOT_READY (\d+)", 120, offset)
+                reload_record = reload_server(proc, log, fixture.server, "concurrency", True)
+                snapshot = reload_record["snapshot_bytes_chunks_ms"]
             phase = f"perf-{mode}-{count}"
             row = {"fixture_sha256": fixture_digest(fixture.pack), "snapshot": snapshot}
             evidence["fixtures"][mode] = row
@@ -620,15 +624,14 @@ def run_concurrency(count, candidate):
             stop_owned_groups([(project.name, client) for client, _, project in clients])
             stop(proc, server=True)
     ticks = read_ticks(OUT / "concurrency-ticks.tsv")
-    rss = [list(map(int, line.split("\t"))) for line in rss_path.read_text().splitlines()]
+    rss = read_rss(rss_path)
     evidence["peak_heap_bytes"] = max(r[3] for r in ticks)
     evidence["peak_rss_kib"] = max(r[2] for r in rss)
     for mode, row in evidence["fixtures"].items():
-        # Include 200ms either side to capture RSS samples even for very short transfers.
-        row["windows"] = {wave: window(ticks, rss, bounds[(mode, wave)][0]-200,
-                                       bounds[(mode, wave)][1]+200)
+        row["windows"] = {wave: window(ticks, rss, *bounds[(mode, wave)], rss_padding=RSS_PADDING_MS)
                           for wave in ("initial", "explicit")}
-        row["window_bounds_ms"] = {wave: list(bounds[(mode, wave)]) for wave in ("initial", "explicit")}
+        if mode == "expanded":
+            row["reload"], row["windows"]["reload"] = measured_reload(ticks, rss, reload_record)
     evidence["status"] = "complete"
     save("concurrency.json", evidence)
     print(json.dumps(evidence), flush=True)
@@ -668,7 +671,7 @@ def run_benchmark(args):
         "fixture_sha256": digest, "seed": SEED, "trials": TRIALS, "steady_seconds": STEADY_SECONDS,
         "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
         "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",
-        "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2}
+        "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2, "measurement_schema": MEASUREMENT_SCHEMA}
     save("environment.json", environment)
     print("BENCHMARK ENVIRONMENT " + json.dumps(environment), flush=True)
     if args.concurrency:

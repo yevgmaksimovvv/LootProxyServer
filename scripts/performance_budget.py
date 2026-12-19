@@ -2,9 +2,12 @@
 import math
 import re
 
+from performance_measurements import MEASUREMENT_SCHEMA
+
 
 METRIC_NAMES = {"startup_ready_ms", "reload_ready_ms", "steady_p95_mspt", "steady_tps_loss",
-                "post_gc_heap_bytes", "post_gc_rss_kib", "peak_rss_kib"}
+                "post_gc_heap_bytes", "post_gc_rss_kib", "common_peak_rss_kib"}
+LEGACY_METRICS = METRIC_NAMES - {"common_peak_rss_kib"} | {"peak_rss_kib"}
 
 
 def identity(env):
@@ -16,7 +19,7 @@ def identity(env):
             "java_version": re.search(r"Temurin-[0-9.]+\+[0-9]+", env["java"])[0],
             "gradle_version": re.search(r"^Gradle ([0-9.]+)$", env["gradle"], re.M)[1],
             **{key: env[key] for key in ("upstream", "fixture_sha256", "paper_build", "java_flags",
-                                        "steady_seconds", "extra_tables", "trials")}}
+                                        "steady_seconds", "extra_tables", "trials", "measurement_schema")}}
 
 
 def finite(value):
@@ -26,16 +29,23 @@ def finite(value):
 
 
 def limits(profile):
+    schema = profile["identity"].get("measurement_schema")
+    if type(schema) is not int or schema != MEASUREMENT_SCHEMA:
+        raise ValueError("Incompatible historical measurement schema")
+    return reference_limits(profile, METRIC_NAMES)
+
+
+def reference_limits(profile, metric_names):
     refs = profile["references"]
     if len(refs) < 2 or len({r["run_id"] for r in refs}) != len(refs):
         raise ValueError("At least two independent historical runs are required")
     if len({r["candidate"] for r in refs}) != len(refs):
         raise ValueError("Historical reference candidates must be distinct")
     for reference in refs:
-        if not re.fullmatch(r"[a-f0-9]{40}", reference["candidate"]) or set(reference["metrics"]) != METRIC_NAMES:
+        if not re.fullmatch(r"[a-f0-9]{40}", reference["candidate"]) or set(reference["metrics"]) != metric_names:
             raise ValueError("Incomplete historical reference")
     result = {}
-    for name in sorted(METRIC_NAMES):
+    for name in sorted(metric_names):
         deltas, noise = [], []
         for reference in refs:
             row = reference["metrics"][name]
@@ -58,6 +68,12 @@ def apply_budget(result, env, budget):
     try:
         if budget["schema"] != 1 or not budget["profiles"]:
             raise ValueError("Unsupported or empty budget")
+        # Keep the checked-in lifetime budget readable for historical audits.
+        # Its identity and input series cannot calibrate a common-stage peak.
+        if all("measurement_schema" not in profile["identity"] for profile in budget["profiles"]):
+            for profile in budget["profiles"]:
+                reference_limits(profile, LEGACY_METRICS)
+            return {**result, "status": "uncalibrated", "reason": "Legacy lifetime RSS budget"}
         profiles = [(profile, limits(profile)) for profile in budget["profiles"]]
         if len({str(sorted(profile["identity"].items())) for profile, _ in profiles}) != len(profiles):
             raise ValueError("Ambiguous historical profiles")
@@ -70,7 +86,9 @@ def apply_budget(result, env, budget):
             return {**result, "status": "uncalibrated", "reason": "No matching historical runner identity",
                     "runner_identity": actual}
         profile, thresholds = matches[0]
-        if set(result["paired"]) != METRIC_NAMES:
+        if env["candidate"] in {reference["candidate"] for reference in profile["references"]}:
+            return {**result, "status": "uncalibrated", "reason": "Candidate cannot calibrate itself"}
+        if result.get("measurement_schema") != MEASUREMENT_SCHEMA or set(result["paired"]) != METRIC_NAMES:
             raise ValueError("Missing paired measurements")
         noise = [name for name, row in result["paired"].items()
                  if finite(row["baseline_range"]) > thresholds[name]["baseline_range_limit"]]

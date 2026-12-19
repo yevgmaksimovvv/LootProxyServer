@@ -9,25 +9,48 @@ class EvaluatorTests(unittest.TestCase):
         trials = []
         for i in range(1, 4):
             for enabled in ([False, True] if i % 2 else [True, False]):
+                end = 20600 if enabled else 20500
+                clients = i == 3 and enabled
+
+                def window(start, end, padding=0, queue=0):
+                    samples = dict(dist, n=min((end-start)//50+1, 300))
+                    return {"mspt": dict(samples), "heap_used_bytes": dict(samples),
+                            "rss_kib": dict(dist), "observed_tps": 20, "max_active_transfers": queue,
+                            "tick_span_ms": (samples["n"]-1)*50,
+                            "tick_bounds_ms": [start, end], "rss_bounds_ms": [start-padding, end+padding]}
+
+                windows = {"steady": window(4000, 19000), "reload": window(20000, end, 200)}
+                if clients:
+                    windows.update(two_client_idle=window(60000, 75000),
+                                   single_transfer=window(100000, 101000, 200, 1),
+                                   two_transfers=window(120000, 121010, 200, 2))
                 trials.append({"trial": f"pair-{i}-{'enabled' if enabled else 'baseline'}",
-                               "enabled": enabled, "paper": "26.3-272",
+                               "enabled": enabled, "paper": "26.3-272", "measurement_schema": 2,
                                "startup_ready_ms": 1000 + 100 * enabled,
-                               "reload_ready_ms": 500 + 100 * enabled,
+                               "reload_ready_ms": end - 20000,
+                               "reload": {"command_ms": 20000, "event_ms": 20400,
+                                          "first_tick_ms": 20500, "end_ms": end,
+                                          "publication_ms": end if enabled else None,
+                                          "rebuild_ms": 2 if enabled else None, "worst_tick_ms": 4},
                                "post_gc_used_heap_bytes": 10000, "post_gc_rss_kib": 1000,
-                               "process_peak_rss_kib": 2000, "snapshot_reload_bytes_chunks_ms": [100, 1, 2],
-                               "windows": {"steady": {"mspt": dict(dist), "heap_used_bytes": dict(dist),
-                                                      "rss_kib": dict(dist), "observed_tps": 20},
-                                           "two_transfers": {"max_active_transfers": 2}}})
+                               "common_rss_bounds_ms": [1000, 24000], "post_gc_bounds_ms": [22000, 24000],
+                               "common_rss_samples": 115, "common_last_rss_kib": 1000,
+                               "client_rss_bounds_ms": [24000, 130000] if clients else None,
+                               "client_rss_kib": dict(dist) if clients else None,
+                               "common_peak_rss_kib": 2000, "process_peak_rss_kib": 3000,
+                               "snapshot_startup_bytes_chunks_ms": [100, 1, 2] if enabled else None,
+                               "snapshot_reload_bytes_chunks_ms": [100, 1, 2] if enabled else None,
+                               "reload_event_ms": 400, "reload_first_tick_ms": 500, "windows": windows})
         client = {"client": "perf-PerfAlpha", "sha256": "a"*64, "bytes": 100, "decoded_loot_entries": 1,
-                  "first_send_ms": 100000, "last_send_ms": 100000, "complete_ms": 101000,
+                  "first_send_ms": 100000, "last_send_ms": 100000, "complete_ms": 101000, "data_observed_ms": 101100,
                   "sends": [["100000", "1"]], "completion_seconds": 1.0, "attempts": 1}
         network = {"single": {"clients": [dict(client)], "server_requests": [["PerfAlpha", "100050"]]},
                    "overlap": {"clients": [dict(client, first_send_ms=120000, last_send_ms=120000,
-                                                complete_ms=121000, sends=[["120000", "1"]]),
+                                                complete_ms=121000, data_observed_ms=121100, sends=[["120000", "1"]]),
                                            dict(client, client="perf-PerfBeta", first_send_ms=120010,
-                                                last_send_ms=120010, complete_ms=121010, sends=[["120010", "1"]])],
+                                                last_send_ms=120010, complete_ms=121010, data_observed_ms=121110, sends=[["120010", "1"]])],
                                "server_requests": [["PerfAlpha", "120050"], ["PerfBeta", "120060"]]}}
-        env = {"candidate": "b"*40, "checkout": "b"*40, "trials": 3, "paper_build": 272,
+        env = {"measurement_schema": 2, "candidate": "b"*40, "checkout": "b"*40, "trials": 3, "paper_build": 272,
                "fixture_sha256": "c"*64}
         paper = {"build": 272}
         return trials, network, env, paper, "b"*40
@@ -36,6 +59,31 @@ class EvaluatorTests(unittest.TestCase):
         result = evaluate(*self.evidence())
         self.assertEqual(result["status"], "inconclusive")
         self.assertIn("calibration deferred", result["reason"])
+
+    def test_process_peak_is_diagnostic_and_schema_is_mandatory(self):
+        args = self.evidence()
+        args[0][-1]["process_peak_rss_kib"] = 1000000
+        result = evaluate(*args)
+        self.assertEqual(result["paired"]["common_peak_rss_kib"]["median_delta"], 0)
+        for key in ("measurement_schema", "common_peak_rss_kib", "post_gc_bounds_ms", "common_rss_samples"):
+            args = self.evidence()
+            del args[0][-1][key]
+            self.assertEqual(evaluate(*args)["status"], "invalid")
+        for field, value in (("common_peak_rss_kib", 3001), ("common_rss_samples", 0),
+                             ("post_gc_bounds_ms", [25000, 24000]), ("client_rss_bounds_ms", [23000, 130000])):
+            args = self.evidence()
+            args[0][-1][field] = value
+            self.assertEqual(evaluate(*args)["status"], "invalid")
+
+    def test_delayed_explicit_observation_does_not_change_completion(self):
+        args = self.evidence()
+        args[1]["single"]["clients"][0]["data_observed_ms"] = 135000
+        result = evaluate(*args)
+        self.assertEqual(result["operational"]["status"], "pass")
+        self.assertEqual(result["transfers"][0]["data_observed_ms"], 135000)
+        self.assertEqual(result["transfers"][0]["complete_ms"], 101000)
+        args[1]["single"]["clients"][0]["data_observed_ms"] = 100000
+        self.assertEqual(evaluate(*args)["status"], "invalid")
 
     def test_missing_and_invalid(self):
         args = self.evidence()
@@ -59,7 +107,7 @@ class EvaluatorTests(unittest.TestCase):
 
     def test_transfer_timeout_boundary_and_hash(self):
         args = self.evidence()
-        args[1]["single"]["clients"][0].update(completion_seconds=30, complete_ms=130000)
+        args[1]["single"]["clients"][0].update(completion_seconds=30, complete_ms=130000, data_observed_ms=130001)
         self.assertEqual(evaluate(*args)["status"], "regression")
         args = self.evidence()
         args[1]["overlap"]["clients"][0]["sha256"] = "d"*64
@@ -110,7 +158,7 @@ class EvaluatorTests(unittest.TestCase):
     def test_timeout_from_consistent_retry_evidence(self):
         args = self.evidence()
         client = args[1]["single"]["clients"][0]
-        client.update(last_send_ms=130000, complete_ms=131000, attempts=2,
+        client.update(last_send_ms=130000, complete_ms=131000, data_observed_ms=131100, attempts=2,
                       sends=[["100000", "1"], ["130000", "2"]], completion_seconds=31.0)
         args[1]["single"]["server_requests"].append(["PerfAlpha", "130050"])
         self.assertEqual(evaluate(*args)["status"], "regression")

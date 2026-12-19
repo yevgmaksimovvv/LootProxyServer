@@ -46,6 +46,17 @@ jobs:
       matrix:
         scenario: ${{ fromJSON(inputs.certify && '["paired"]' || '["paired","1","2","5","10"]') }}
     steps:
+      - name: Record early runner identity and job budget
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          SCENARIO: ${{ matrix.scenario }}
+          CACHE_MODE: ${{ inputs.cache_disabled && 'disabled' || 'enabled' }}
+        run: |
+          python3 -c 'import time; print("LOOTPROXY_JOB_START_MONOTONIC=" + str(time.monotonic()))' >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/lootproxy-diagnostics"
+          printf 'ImageOS=%s\nImageVersion=%s\nRunnerOS=%s\nRunnerArch=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$RUNNER_OS" "$RUNNER_ARCH" > "$RUNNER_TEMP/lootproxy-diagnostics/runner.txt"
+          printf 'Candidate=%s\nScenario=%s\nRunID=%s\nAttempt=%s\nCacheMode=%s\n' "$CANDIDATE_SHA" "$SCENARIO" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$CACHE_MODE" >> "$RUNNER_TEMP/lootproxy-diagnostics/runner.txt"
+
       - name: Verify approved controlled runner
         if: inputs.certify
         env:
@@ -60,11 +71,6 @@ jobs:
           test -n "${ImageVersion:-}"
           printf 'Controlled runner: %s (%s)\n' "$ACTUAL_RUNNER" "$ImageVersion"
 
-      - name: Record early runner identity
-        run: |
-          mkdir -p "$RUNNER_TEMP/lootproxy-diagnostics"
-          printf 'ImageOS=%s\nImageVersion=%s\nRunnerOS=%s\nRunnerArch=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$RUNNER_OS" "$RUNNER_ARCH" > "$RUNNER_TEMP/lootproxy-diagnostics/runner.txt"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.candidate_sha }}
@@ -75,7 +81,7 @@ jobs:
         run: |
           mkdir -p ci-diagnostics
           printf 'ImageOS=%s\nImageVersion=%s\nRunnerOS=%s\nRunnerArch=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$RUNNER_OS" "$RUNNER_ARCH" > ci-diagnostics/runner.txt
-          uname -a >> ci-diagnostics/runner.txt
+          uname -srm >> ci-diagnostics/runner.txt
           find /etc/apt/sources.list.d -maxdepth 1 -type f -printf '%f\n' >> ci-diagnostics/runner.txt
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -90,6 +96,9 @@ jobs:
           python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
           cp ci-artifact/manifest.json ci-diagnostics/build-manifest.json
 
+      - name: Mark runtime artifact acquisition start
+        run: date +%s%3N > ci-diagnostics/runtime-acquisition-start-ms.txt
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.runtime_artifact_name }}
@@ -100,9 +109,12 @@ jobs:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          checkout_sha="$(git rev-parse HEAD)"
+          test "$checkout_sha" = "$CANDIDATE_SHA"
+          printf '%s\n' "$checkout_sha" > ci-diagnostics/checkout-sha.txt
           python3 scripts/ci_runtime.py verify --candidate-sha "$CANDIDATE_SHA" 2>&1 | tee ci-diagnostics/runtime-verify.log
           cp ci-runtime/manifest.json ci-diagnostics/runtime-manifest.json
+          date +%s%3N > ci-diagnostics/runtime-acquisition-end-ms.txt
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -122,24 +134,47 @@ jobs:
         with:
           cache-disabled: ${{ inputs.cache_disabled }}
 
+      - name: Verify partial evidence on a stalled synthetic client
+        id: stalled-client
+        timeout-minutes: 1
+        if: ${{ !inputs.certify && matrix.scenario == '10' }}
+        env:
+          LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          LOOTPROXY_CACHE_MODE: ${{ inputs.cache_disabled && 'disabled' || 'enabled' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lootproxy-stalled-client"
+          status=0
+          python3 scripts/test_performance_diagnostics.py --stall "$RUNNER_TEMP/lootproxy-stalled-client" || status=$?
+          printf '%s\n' "$status" > "$RUNNER_TEMP/lootproxy-stalled-client/harness-exit-code.txt"
+          python3 scripts/test_performance_diagnostics.py --verify "$RUNNER_TEMP/lootproxy-stalled-client" --status "$status"
+
+      - name: Upload stalled synthetic client evidence
+        if: ${{ always() && steps.stalled-client.outcome != 'skipped' && !inputs.certify && matrix.scenario == '10' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stalled-client-diagnostics
+          path: |
+            ${{ runner.temp }}/lootproxy-stalled-client/phases.json
+            ${{ runner.temp }}/lootproxy-stalled-client/diagnostics.json
+            ${{ runner.temp }}/lootproxy-stalled-client/harness-exit-code.txt
+          if-no-files-found: error
+
       - name: Run paired overhead and concurrency benchmark
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           LOOTPROXY_RUNTIME_REQUIRED: '1'
+          LOOTPROXY_CACHE_MODE: ${{ inputs.cache_disabled && 'disabled' || 'enabled' }}
           SCENARIO: ${{ matrix.scenario }}
         shell: bash
         run: |
-          set -o pipefail
-          java -version 2>&1 | tee ci-diagnostics/java.txt
-          gradle --version | tee ci-diagnostics/gradle.txt
-          dpkg-query -W libegl-mesa0 mesa-vulkan-drivers xvfb | tee ci-diagnostics/graphics.txt
-          set +e
+          set -euo pipefail
+          dpkg-query -W libegl-mesa0 mesa-vulkan-drivers xvfb > ci-diagnostics/graphics.txt
           args=()
           if [[ "$SCENARIO" != paired ]]; then args=(--concurrency "$SCENARIO"); fi
-          python3 scripts/performance.py "${args[@]}" 2>&1 | tee ci-diagnostics/performance.log
-          status=${PIPESTATUS[0]}
-          set -e
+          status=0
+          python3 scripts/performance.py "${args[@]}" || status=$?
           mkdir -p performance-results
           printf '%s\n' "$status" > performance-results/harness-exit-code.txt
           echo "Harness return code: $status" | tee ci-diagnostics/return-code.txt
@@ -192,24 +227,29 @@ jobs:
         with:
           name: ${{ inputs.certify && 'statistical-evidence' || (matrix.scenario == 'paired' && 'performance-evidence' || format('performance-evidence-{0}', matrix.scenario)) }}
           path: |
-            performance-results/
-            ci-diagnostics/
-            ${{ runner.temp }}/lootproxy-diagnostics/
-          if-no-files-found: warn
-
-      - name: Upload performance workspace on failure
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ inputs.certify && 'statistical-work-on-failure' || format('performance-work-on-failure-{0}', matrix.scenario) }}
-          path: |
-            performance-work/**/logs/*.log
-            performance-work/**/performance-ticks.tsv
-            performance-work/**/crash-reports/
-            performance-work/**/hs_err_pid*.log
-            integration/perf-*/run/logs/
-            integration/perf-*/run/crash-reports/
-            integration/perf-*/run/hs_err_pid*.log
+            performance-results/certificate.json
+            performance-results/concurrency.json
+            performance-results/diagnostics.json
+            performance-results/environment.json
+            performance-results/evaluation.json
+            performance-results/live-progress.json
+            performance-results/network.json
+            performance-results/paper-build.json
+            performance-results/phases.json
+            performance-results/trials.json
+            performance-results/*-rss.tsv
+            performance-results/*-ticks.tsv
+            performance-results/report.md
+            performance-results/harness-exit-code.txt
+            ci-diagnostics/runner.txt
+            ci-diagnostics/checkout-sha.txt
+            ci-diagnostics/build-manifest.json
+            ci-diagnostics/runtime-manifest.json
+            ci-diagnostics/runtime-acquisition-*-ms.txt
+            ci-diagnostics/apt-cache.txt
+            ci-diagnostics/graphics.txt
+            ci-diagnostics/return-code.txt
+            ${{ runner.temp }}/lootproxy-diagnostics/runner.txt
           if-no-files-found: warn
 
   aggregate:

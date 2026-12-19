@@ -10,7 +10,7 @@ class BenchmarkRuntimeTests(unittest.TestCase):
     def test_shared_runtime_independent_usernames_and_game_directories(self):
         self.assertTrue(hasattr(client_runtime, "load_benchmark_runtime"))
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve(strict=True)
             java = root / "java"
             jar = root / "game.jar"
             java.write_bytes(b"java")

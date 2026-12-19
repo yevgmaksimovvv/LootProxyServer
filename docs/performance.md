@@ -10,7 +10,7 @@ python3 scripts/performance.py
 
 Fixture and client preparation run explicitly before the paired measurements; importing the harness has no side effects. The paired benchmark prepares the pinned Loom launch graph once, then starts independent Java processes with unique usernames and game directories. No Gradle invocation is required for each client launch. Paper bootstrap remains a separate network dependency.
 
-The CI job uploads `performance-evidence` with the exact checkout SHA, software/runner metadata, paired trial measurements, tick and RSS samples, server and client logs, and a generated report. The regular integration and distribution tests remain required.
+The CI job uploads `performance-evidence` with the exact checkout SHA, runner metadata, paired trial measurements, tick and RSS samples, and a generated report. On a stalled workload, look for partial `phases.json`, `diagnostics.json` and the harness exit code in the scenario's evidence artifact. The diagnostics contain phase and progress markers and resource samples. They omit raw server and client log dumps. The regular integration and distribution tests remain required.
 
 ## Method
 
@@ -77,8 +77,11 @@ replays of the original archived artifacts.
 
 The [Controlled performance certification workflow](../.github/workflows/performance-certification.yml)
 is manual-only. Dispatch on the protected main ref with its full current
-commit SHA. The default publish=false performs certification without
-publishing; choose publish=true explicitly to request a release.
+commit SHA. The default `publish: false` performs certification without
+publishing. With `publish: true`, the workflow checks the version, tag and
+current main SHA before building. The default `publication_mode: prerelease`
+publishes a prerelease. Choose `stable` explicitly to publish a stable
+version and mark it Latest.
 The workflow builds once, verifies artifacts, requires both real integration
 jobs and the hosted operational matrix, then runs the same paired workload
 strictly on the approved controlled runner. Only calibrated statistical PASS
@@ -126,16 +129,20 @@ Keep prior releases and immutable tags unchanged.
 
 The [reference audit](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48821341591/job/150110699474) confirmed identical fixture digest, JDK, upstream and JVM flags, but different Intel and AMD runner CPU models. The two comparable AMD runs measured median paired startup overhead of 2707/2839ms, reload 1281/1338ms, p95 MSPT delta 0.034/0.044ms and timeout margin 29.278/29.340s. These are references, not reviewed regression budgets. Do not compare historical timings across incompatible CPU/image identities or silently change the reference.
 
-## Harness timing baseline (#16)
+## Historical evidence
+
+These observations apply to the listed commits and runner profiles. For the later PR #30 and incomplete main results, see the [CI history](ci.md#historical-evidence). Hosted timing comparisons are separate from [controlled certification](#controlled-certification-and-publication).
+
+### Harness timing baseline (#16)
 
 [Main CI run 48848760745](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48848760745/job/150209354170) completed the existing two-client benchmark at commit `e395650d367da40f9aae248961e865701999b316`. Harness time from the first fixture-preparation output to return was approximately 442 seconds (excludes earlier workflow setup); Gradle preparation took 29.943 and 11.684 seconds. The expanded fixture published 607,316 compressed bytes (25 chunks) on the final enabled trial; explicit single/overlapping transfers took 0.336/0.593/0.668 seconds, all on the first attempt. These are measurements of the existing fixture, not a 5/10-client capacity claim or a reviewed historical budget.
 
-The instrumented baseline adds `phases.json` to the existing evidence artifact. Each phase is written atomically on entry and completion, including nested log waits and failures. Timings use a monotonic clock; logical copied file sizes exclude filesystem allocation and shared Gradle cache usage. The baseline intentionally retains the current sequential launch and waiting behavior. A later optimization must preserve the paired trial methodology and real client checks; compare like-for-like workload and runner identities separately from expanded concurrency coverage.
+The instrumented baseline adds `phases.json` to the existing evidence artifact. Each phase is written atomically on entry and completion, including nested log waits and failures. Timings use a monotonic clock; logical copied file sizes exclude filesystem allocation and shared Gradle cache usage. The baseline retained the sequential launch and waiting behavior for comparison with the later shared runtime.
 
-The candidate shared-runtime path exports the configured `runClient` Java launcher, JVM arguments, resolved classpath and program arguments from Loom after strict dependency verification. It shares prepared classpath/assets, not game state. Explicit transfer waves use one 110-second monotonic deadline (2.5 seconds scheduled start, three 30-second upstream attempts, decoding/diagnostics margin), and persist each observed completion before any stalled client can time out. The actual CI runs determine whether the candidate preserves parity and reduces preparation/launch cost; no measured improvement is claimed until comparable reports complete.
+The shared-runtime implementation exported the configured `runClient` Java launcher, JVM arguments, resolved classpath and program arguments from Loom after strict dependency verification. It shares prepared classpath/assets, not game state. Explicit transfer waves use one 110-second monotonic deadline (2.5 seconds scheduled start, three 30-second upstream attempts, decoding/diagnostics margin), and persist each observed completion before any stalled client can time out. The comparisons below record the timing and parity results.
 
 
-### Issue #16: prepared runtime and capacity matrix (candidate)
+### Issue #16: prepared runtime and capacity matrix
 
 The direct Java launcher exports the pinned Loom task's actual executable,
 classpath, JVM arguments, program arguments, and explicit run environment
@@ -290,10 +297,11 @@ with no measured median-delta regression. The aggregate and required
 fast gate failed. The reference limit was not raised. This is a second
 complete capacity observation, not a second successful full workflow.
 
-#### Controlled end-to-end harness comparison
+#### Counterbalanced end-to-end harness comparison
 
 Temporary audit [CI 48864642785](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48864642785)
-completed both counterbalanced orders. Each runner executed the exact
+completed both counterbalanced orders on 2026-12-11 (audit PR head
+`7e1dc45a9644afcc6471828154621ea590c15884`). Each runner executed the exact
 instrumented baseline script from `2b7828a2` and the optimized harness
 sequentially with the same verified Paper/build/runtime, upstream, fixture,
 JDK, Gradle, client heap, seed and six paired server trials. The four
@@ -310,11 +318,11 @@ reduces the risk that the result is only a first-run/cache-order effect.
 Absolute times must not be averaged across CPU profiles. The optimized
 `performance.py`, `client_runtime.py`, `benchmark_wave.py` and
 `performance_evaluator.py` used in the audit are byte-identical to the
-corresponding files at the current PR #30 head (`089b8f97`). This is
-controlled evidence for end-to-end harness-time reduction, not for faster
-production snapshot transfer. Temporary audit PR #31 has served its
-purpose and is closed without merging; its workflow changes are not part
-of the product branch.
+files at interim [PR #30](https://github.com/yevgmaksimovvv/LootProxyServer/pull/30) head `089b8f97`. The PR later merged from
+head `51b52711322232de3fd307928e778bb41618a43e` on 2026-12-15.
+The A/B runs on GitHub-hosted Linux measure end-to-end harness time.
+They predate controlled release certification. Temporary [audit PR #31](https://github.com/yevgmaksimovvv/LootProxyServer/pull/31)
+closed without merging.
 
 [Subsequent full CI 48865906692](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48865906692)
 passed build, tests and both functional integrations, but did not pass the
@@ -379,8 +387,7 @@ The second workflow's paired benchmark completed with valid raw evidence but
 was marked uncalibrated because the 8573C profile did not yet exist; all four
 real-client matrix jobs and both functional integrations passed. Re-evaluating
 its paired series against the now-audited two-run profile yields no noisy or
-regression metrics. This profile is historical relative to the candidate
-currently under test; it is not used to evaluate either source run itself.
+regression metrics. This historical profile was assembled after the two source runs.
 
 #### Aggregated matrix evidence
 
@@ -397,9 +404,9 @@ same-machine scaling curve.
 #### First complete calibrated performance workflow
 
 [CI 49027024396](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49027024396)
-completed successfully: 76 Python tests, both original Fabric/ALI/ACI/JEI
+completed on 2026-12-12 (PR head `6aa94a1a518d21fcc8b1dcbb4fa6d34befa59f12`). The hosted run passed 76 Python tests, both original Fabric/ALI/ACI/JEI
 integration scenarios, the paired calibrated benchmark, all four real-client
-capacity jobs and the aggregate fast gate passed. The paired run used AMD EPYC
+capacity jobs and the aggregate fast gate. The paired run used AMD EPYC
 7763 (4 logical CPUs, runner image 20261129.15.1). Its calibrated gate reported
 no noisy metrics or regressions and retained a 29.338 s transfer-timeout margin.
 
@@ -432,7 +439,7 @@ server SLA or isolate a TransferQueue bottleneck. Retain the existing
 four-frame-per-tick shared queue provisionally; no production scheduler or
 protocol changes are included.
 
-This is the first complete calibrated run on the current harness. The
+This was the first complete calibrated run on that harness. The
 second successful full run is recorded below; both paired gates used the
 same AMD EPYC 7763 runner profile and passed without noise or regression.
 
@@ -440,9 +447,9 @@ same AMD EPYC 7763 runner profile and passed without noise or regression.
 #### Second complete calibrated performance workflow
 
 [CI 49028470860](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49028470860)
-also completed successfully: 77 Python tests, both original integration
+also completed on 2026-12-12 (PR head `33e6b11d55db227fa9d7e6c9b9d88ea481f989f5`). The hosted run passed 77 Python tests, both original integration
 scenarios, all four real-client capacity jobs, the paired calibrated gate and
-the aggregate fast gate passed. Its paired benchmark used the same AMD EPYC
+the aggregate fast gate. Its paired benchmark used the same AMD EPYC
 7763 profile as run 490270 (4 logical CPUs, runner image 20261129.15.1);
 the calibrated gate reported no noisy metrics or regressions and a 29.316 s
 transfer-timeout margin.
@@ -460,8 +467,6 @@ used distinct runner models, all preserved in the aggregate report; these
 numbers are not presented as a same-machine scaling curve. The paired
 benchmark runner identity is comparable to the first full run.
 
-Two complete calibrated performance workflows are now successful:
+The two hosted runs passed the calibrated gate used at the time:
 [49027024396](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49027024396) and
-[49028470860](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49028470860). The
-independent-review acceptance evidence is complete. The existing production
-TransferQueue and protocol remain unchanged.
+[49028470860](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49028470860). Both predate the controlled certification policy.

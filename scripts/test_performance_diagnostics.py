@@ -1,0 +1,203 @@
+"""Reproduce a stalled client using the real benchmark deadline and teardown."""
+import argparse
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+import performance
+from performance_diagnostics import Diagnostics
+
+
+def stalled_wave(directory, seconds):
+    performance.OUT = directory
+    command = [sys.executable, "-u", "-c"]
+    ready_marker = "SMOKE: initialized explicit client driver"
+
+    def run():
+        with performance.journal.phase("client-launch-wave", deadline_seconds=240) as record:
+            ready = performance.launch(
+                [*command, f"import time; print({ready_marker!r}); time.sleep(120)"],
+                directory, directory / "Perf01.log", actor="Perf01", kind="client")
+            stalled = performance.launch(
+                [*command, "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                 "print('SMOKE: tick 200, phase , screen none, connected false'); "
+                 "print('accessToken=synthetic-secret-sentinel'); time.sleep(120)"],
+                directory, directory / "Perf02.log", actor="Perf02", kind="client")
+            performance.await_clients(
+                record, [("Perf01", ready, directory / "Perf01.log", 0),
+                         ("Perf02", stalled, directory / "Perf02.log", 0)],
+                ready_marker, 240)
+
+    return performance.run_guarded(run, time.monotonic() + seconds, performance.diagnostic_metadata("synthetic"))
+
+
+def verify(directory, returncode):
+    checks = unittest.TestCase()
+    checks.assertEqual(returncode, 124)
+    summary = json.loads((directory / "diagnostics.json").read_text())
+    checks.assertEqual(summary["outcome"], "deadline")
+    checks.assertEqual(summary["last_work_phase"], "client-launch-wave")
+    checks.assertEqual(summary["missing_clients"], ["Perf02"])
+    checks.assertEqual(summary["cleanup"], "complete")
+    stalled = summary["processes"]["Perf02"]
+    checks.assertEqual(stalled["returncode"], -9)
+    checks.assertEqual(stalled["last_progress"]["stage"], "client-tick")
+    if Path("/proc/self/stat").is_file():
+        checks.assertGreater(stalled["resources"]["members"], 0)
+        checks.assertGreater(stalled["resources"]["rss_kib"], 0)
+        checks.assertGreaterEqual(stalled["resources"]["cpu_ticks"], 0)
+    for name in ("diagnostics.json", "phases.json"):
+        checks.assertNotIn("synthetic-secret-sentinel", (directory / name).read_text())
+    checks.assertFalse((directory / "concurrency.json").exists())
+
+
+class DeadlineTests(unittest.TestCase):
+    def test_expired_budget_preserves_evidence_without_launching_work(self):
+        with tempfile.TemporaryDirectory() as path, patch.object(performance, "OUT", Path(path)):
+            result = performance.run_guarded(
+                lambda: self.fail("An expired budget must not launch work"),
+                time.monotonic() - 1, {"scenario": "synthetic"})
+            self.assertEqual(result, 124)
+            phases = json.loads((Path(path) / "phases.json").read_text())
+            self.assertEqual([(phase["phase"], phase["status"]) for phase in phases],
+                             [("benchmark", "failed"), ("final-cleanup", "success")])
+
+    def test_stalled_client_is_killed_and_partial_evidence_is_safe(self):
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            started = time.monotonic()
+            result = subprocess.run([sys.executable, __file__, "--stall", path],
+                                    timeout=8, capture_output=True, text=True)
+            self.assertLess(time.monotonic() - started, 7)
+            self.assertEqual(result.returncode, 124, result.stderr)
+            verify(directory, result.returncode)
+            self.assertNotIn("synthetic-secret-sentinel", result.stdout + result.stderr)
+
+
+    def test_sampler_write_failure_fails_run_and_preserves_cleanup(self):
+        failed = threading.Event()
+
+        def fail_write(path, data):
+            failed.set()
+            raise OSError("private-sampler-error")
+
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            processes = []
+
+            def work():
+                processes.append(performance.launch(
+                    [sys.executable, "-c", "import time; time.sleep(120)"], directory,
+                    directory / "client.log", actor="Perf01", kind="client"))
+                self.addCleanup(processes[-1].stdin.close)
+                self.assertTrue(failed.wait(5))
+
+            console = StringIO()
+            with (patch.object(performance, "OUT", directory),
+                  patch("performance_diagnostics.write_json", side_effect=fail_write),
+                  redirect_stdout(console), redirect_stderr(console)):
+                result = performance.run_guarded(work, time.monotonic() + 8, {"scenario": "synthetic"})
+            self.assertEqual(result, 1)
+            summary = json.loads((directory / "diagnostics.json").read_text())
+            self.assertEqual(summary["outcome"], "failed")
+            self.assertEqual(summary["sampler"]["status"], "failed")
+            self.assertEqual(summary["cleanup"], "complete")
+            self.assertEqual(processes[0].returncode, -9)
+            self.assertNotIn("private-sampler-error", console.getvalue())
+            self.assertNotIn("private-sampler-error", json.dumps(summary))
+
+    def test_sampler_join_timeout_fails_run_and_preserves_cleanup(self):
+        entered, release, exited = threading.Event(), threading.Event(), threading.Event()
+
+        def stalled_sample(_, stop_event):
+            entered.set()
+            release.wait(10)
+            exited.set()
+
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            processes = []
+
+            def work():
+                self.assertTrue(entered.wait(2))
+                processes.append(performance.launch(
+                    [sys.executable, "-c", "import time; time.sleep(120)"], directory,
+                    directory / "client.log", actor="Perf01", kind="client"))
+                self.addCleanup(processes[-1].stdin.close)
+
+            try:
+                with (patch.object(performance, "OUT", directory),
+                      patch.object(Diagnostics, "sample", stalled_sample)):
+                    result = performance.run_guarded(work, time.monotonic() + 5, {"scenario": "synthetic"})
+            finally:
+                release.set()
+                self.assertTrue(exited.wait(2))
+            self.assertEqual(result, 1)
+            summary = json.loads((directory / "diagnostics.json").read_text())
+            self.assertEqual(summary["outcome"], "failed")
+            self.assertEqual(summary["sampler"]["status"], "join-timeout")
+            self.assertEqual(summary["cleanup"], "complete")
+            self.assertEqual(processes[0].returncode, -9)
+
+
+class ProcessEvidenceTests(unittest.TestCase):
+    def test_archived_queue_stays_with_its_trial_after_work_path_reused(self):
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            capture = Diagnostics(directory, {})
+            ticks = directory / "performance-ticks.tsv"
+            with subprocess.Popen([sys.executable, "-c", "pass"]) as previous:
+                previous.wait()
+                capture.track(previous, "pair-1-baseline", "server", directory / "previous.log", ticks)
+                event = threading.Event()
+                monitor = threading.Thread(target=event.wait, daemon=True)
+                monitor.start()
+                with performance.measurement_evidence(event, monitor, ticks,
+                                                      directory / "pair-1-baseline-ticks.tsv"):
+                    ticks.write_text("100\t3\t1.5\t42\t0\n")
+                ticks.write_text("200\t11\t2.0\t42\t2\n")
+                actors = capture.snapshot()
+            self.assertEqual(actors["pair-1-baseline"]["queue"],
+                             {"timestamp_ms": 100, "tick": 3, "active_transfers": 0})
+
+    def test_version_probes_keep_only_identity_fields(self):
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            for name, line in (
+                    ("java", "OpenJDK Runtime Environment Temurin-25.0.2+10 (build 25.0.2+10)"),
+                    ("gradle", "Gradle 9.7.1")):
+                script = directory / name
+                script.write_text(
+                    '#!/bin/sh\ntest -z "$JAVA_TOOL_OPTIONS" || exit 78\n'
+                    'printf "%s\\n" "Picked up JAVA_TOOL_OPTIONS: private-marker" >&2\n'
+                    f"printf '%s\\n' '{line}' 'unrelated process output'\n")
+                script.chmod(0o700)
+            console = StringIO()
+            with (patch.dict(os.environ, {"PATH": path, "JAVA_TOOL_OPTIONS": "-Dkey=private-marker"}),
+                  redirect_stdout(console), redirect_stderr(console)):
+                versions = performance.tool_versions()
+            self.assertEqual(versions, {"java": "Temurin-25.0.2+10", "gradle": "Gradle 9.7.1"})
+            self.assertEqual(console.getvalue(), "")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--stall", type=Path)
+    parser.add_argument("--verify", type=Path)
+    parser.add_argument("--status", type=int)
+    args = parser.parse_args()
+    if args.stall:
+        sys.exit(stalled_wave(args.stall, 1.5))
+    if args.verify:
+        verify(args.verify, args.status)
+    else:
+        unittest.main()

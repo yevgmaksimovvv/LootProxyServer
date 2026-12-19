@@ -34,11 +34,11 @@ class RuntimeTests(unittest.TestCase):
         self.inputs()
         from integration_fixture import reset_owned_directory
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve(strict=True)
             target = root / "run"
             target.mkdir()
             (target / "valuable").write_text("keep")
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, "unowned directory"):
                 reset_owned_directory(target, root)
             self.assertEqual((target / "valuable").read_text(), "keep")
 
@@ -46,12 +46,37 @@ class RuntimeTests(unittest.TestCase):
         self.inputs()
         from integration_fixture import reset_owned_directory
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve(strict=True)
             target = root / "run"
             reset_owned_directory(target, root)
             (target / "old").write_text("old")
             reset_owned_directory(target, root)
             self.assertFalse((target / "old").exists())
+
+    def test_symlink_to_owned_directory_is_rejected(self):
+        from integration_fixture import reset_owned_directory
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp).resolve(strict=True)
+            target = reset_owned_directory(root / "owned", root)
+            (target / "valuable").write_text("keep")
+            link = root / "linked"
+            link.symlink_to(target, target_is_directory=True)
+            with self.assertRaises(RuntimeError):
+                reset_owned_directory(link, root)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual((target / "valuable").read_text(), "keep")
+
+    def test_owned_directory_outside_root_is_rejected(self):
+        from integration_fixture import reset_owned_directory
+        with tempfile.TemporaryDirectory() as tmp:
+            sandbox = pathlib.Path(tmp).resolve(strict=True)
+            root = sandbox / "root"
+            root.mkdir()
+            target = reset_owned_directory(sandbox / "outside", sandbox)
+            (target / "valuable").write_text("keep")
+            with self.assertRaises(RuntimeError):
+                reset_owned_directory(target, root)
+            self.assertEqual((target / "valuable").read_text(), "keep")
 
     def test_transient_retry_and_integrity_failure(self):
         runtime = self.inputs()

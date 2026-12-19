@@ -26,6 +26,8 @@ public final class NativePlugin extends JavaPlugin implements Listener {
     private List<AliFrames.Frame> snapshot = List.of();
     private final SnapshotStatus status = new SnapshotStatus();
     private boolean registered;
+    private long lastReloadNanos;
+    private RebuildScheduler rebuilds;
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         return status.send(sender, args, transfers);
@@ -63,12 +65,15 @@ public final class NativePlugin extends JavaPlugin implements Listener {
         AliFrames.CHANNELS.forEach(channel -> messenger.registerOutgoingPluginChannel(this, channel));
         messenger.registerIncomingPluginChannel(this, requestChannel, this::request);
         getServer().getPluginManager().registerEvents(this, this);
-        getServer().getScheduler().runTask(this, this::rebuild);
+        rebuilds = new RebuildScheduler(task -> getServer().getScheduler().runTask(this, task), this::rebuild);
+        rebuilds.request();
         getServer().getScheduler().runTaskTimer(this, this::sendTick, 1, 1);
     }
 
     private void rebuild() {
         long start = System.nanoTime();
+        long requested = lastReloadNanos;
+        lastReloadNanos = 0;
         transfers.resetRetries();
         try {
             var server = ((CraftServer) getServer()).getServer();
@@ -83,15 +88,28 @@ public final class NativePlugin extends JavaPlugin implements Listener {
             var fake = engine.getFakeLootDataManager(provider);
             var counts = SupplementalLoot.load(server.getResourceManager(), provider, fake.getLootTables(), getLogger());
             long tables = provider.lookupOrThrow(Registries.LOOT_TABLE).listElements().count();
+            long registryRead = System.nanoTime();
             engine.readLootTables(server.reloadableRegistries());
             if (System.getProperty("lootproxy.ali.access.failed") != null) {
                 throw new IllegalAccessException("Access transformation failed: " + System.getProperty("lootproxy.ali.access.failed"));
             }
 
+            long extracted = System.nanoTime();
             var data = AliFrames.encode(engine.getChunks(), server.overworld().registryAccess());
+            long encoded = System.nanoTime();
             snapshot = data.frames();
             long millis = (System.nanoTime() - start) / 1_000_000;
             status.published(millis, data.compressedBytes(), tables, counts);
+            if (Boolean.getBoolean("lootproxy.benchmark")) {
+                long published = System.nanoTime();
+                getLogger().info("PERF REBUILD eventWaitUs=" + (requested == 0 ? -1 : (start - requested) / 1000)
+                        + " registryUs=" + (registryRead - start) / 1000
+                        + " aliUs=" + (extracted - registryRead) / 1000
+                        + " encodeUs=" + (encoded - extracted) / 1000
+                        + " publishUs=" + (published - encoded) / 1000 + " publishedNs=" + published);
+                getServer().getScheduler().runTask(this, () -> getLogger().info(
+                        "PERF NEXT_TICK publishedNs=" + published + " delayUs=" + (System.nanoTime() - published) / 1000));
+            }
             var level = counts.skipped() == 0 ? Level.INFO : Level.WARNING;
             getLogger().log(level, "Native ALI snapshot ready: " + data.compressedBytes() + " compressed bytes, "
                     + (snapshot.size() - 2) + " chunks, " + millis + " ms " + status.describe(transfers));
@@ -125,7 +143,8 @@ public final class NativePlugin extends JavaPlugin implements Listener {
 
     @EventHandler
     public void reload(ServerResourcesReloadedEvent event) {
-        getServer().getScheduler().runTask(this, this::rebuild);
+        lastReloadNanos = System.nanoTime();
+        rebuilds.request();
     }
     @EventHandler public void quit(PlayerQuitEvent event) {
         transfers.forget(event.getPlayer().getUniqueId());

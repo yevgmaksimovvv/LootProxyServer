@@ -1,4 +1,4 @@
-"""Run with python3 -m unittest discover -s scripts -p transport_test.py."""
+"""Run with python3 -m unittest discover -s scripts -p test_transport.py."""
 import unittest
 
 from transport import evaluate

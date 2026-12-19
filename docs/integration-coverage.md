@@ -38,7 +38,7 @@ Each run keeps one Paper server and one original ALI client process for its prof
 
 The failure injection uses reflection against the existing private rebuild/queue boundary to make pending-transfer cleanup deterministic; it is not a malformed datapack or real access-agent crash. The fixture JAR is separate from all release artifacts. Successful reload and recovery exercise the actual Paper reload event; the failed rebuild exercises the actual rebuild method directly.
 
-Focused queue tests exercise shared frame budget, exact cooldown boundary, accepted retry, generation isolation, disconnect cleanup, failed sends and clearing pending transfers. The game fixture leaves mid-stream interruption, network send failure and concurrent connections to transport-specific testing. The upstream client has three 30-second request attempts per registration. The failed-rebuild phase allows 240 seconds for two exhausted JEI registrations plus overhead. It requires the ordered attempts, no received ALI data and a new empty JEI runtime after the second exhaustion.
+Focused queue tests exercise shared frame budget, exact cooldown boundary, accepted retry, generation isolation, disconnect cleanup, failed sends and clearing pending transfers. A separate [interrupted-transfer job](transport.md) exercises mid-stream reload, channel loss, retries and disconnects on both pack sizes. The performance matrix covers simultaneous connections. The upstream client has three 30-second request attempts per registration. The failed-rebuild phase allows 240 seconds for two exhausted JEI registrations plus overhead. It requires the ordered attempts, no received ALI data and a new empty JEI runtime after the second exhaustion.
 
 ## Reproduction and evidence
 

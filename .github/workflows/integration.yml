@@ -37,8 +37,9 @@ permissions:
 jobs:
   integration:
     strategy:
+      fail-fast: false
       matrix:
-        scenario: ["${{ inputs.scenario }}"]
+        scenario: ${{ fromJSON(inputs.scenario == 'happy-path' && '["happy-path","transport"]' || '["failure-recovery"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     steps:
@@ -93,7 +94,7 @@ jobs:
         with:
           gradle-version: '9.7.1'
           cache-disabled: ${{ inputs.cache_disabled }}
-          cache-read-only: ${{ !inputs.cache_write }}
+          cache-read-only: ${{ !inputs.cache_write || matrix.scenario != 'happy-path' }}
           gradle-home-cache-excludes: |
             caches/build-cache-1
 
@@ -101,9 +102,20 @@ jobs:
         uses: ./.github/actions/setup-headless-graphics
         with:
           cache-disabled: ${{ inputs.cache_disabled }}
-          cache-write: ${{ inputs.cache_write && inputs.scenario == 'happy-path' }}
+          cache-write: ${{ inputs.cache_write && matrix.scenario == 'happy-path' }}
+
+      - name: Exercise interrupted transfers with the original client
+        if: matrix.scenario == 'transport'
+        env:
+          LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          LOOTPROXY_RUNTIME_REQUIRED: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          python3 scripts/transport.py 2>&1 | tee ci-diagnostics/transport.log
 
       - name: Run original ALI/ACI + JEI integration on both Paper profiles
+        if: matrix.scenario != 'transport'
         env:
           LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           LOOTPROXY_RUNTIME_REQUIRED: '1'

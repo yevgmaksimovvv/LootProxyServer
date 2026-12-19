@@ -29,12 +29,17 @@ public final class SmokeConnect implements ClientModInitializer {
     @Override public void onInitializeClient() {
         smokeFixtures = Files.isRegularFile(Path.of("lootproxy-smoke-fixtures"));
         LOG.info("SMOKE: initialized explicit client driver");
+        ClientPlayConnectionEvents.INIT.register((handler, client) -> {
+            if (phase.startsWith("transport-")) TransportClient.attach(handler.getConnection(), phase);
+        });
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             joined = true;
             LOG.info("SMOKE: joined isolated Paper [{}]", phase);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            if (joined) {
+            if (phase.startsWith("transport-")) {
+                LOG.info("TRANSPORT {} LEFT", phase);
+            } else if (joined) {
                 if (passed) LOG.info("SMOKE: disconnected after assertions [{}]", phase);
                 else LOG.error("SMOKE: disconnected before assertions passed [{}]", phase);
             }
@@ -59,6 +64,7 @@ public final class SmokeConnect implements ClientModInitializer {
                             new ServerData("LootProxy CI", address, ServerData.Type.OTHER), false, null);
                 }
             }
+            if (phase.startsWith("transport-")) return;
             if (joined && passed) performance.tick(client);
             // Capture only the disposable happy-path fixture after its JEI assertions.
             if (joined && passed && previewTick > 0 && ticks >= previewTick) {

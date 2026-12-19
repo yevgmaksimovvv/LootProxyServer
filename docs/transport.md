@@ -14,7 +14,7 @@ On the Linux [integration setup](../README.md) with the pinned artifacts and gra
 
 ```sh
 gradle -p native build smokeFixtureJar --dependency-verification strict
-python3 -m unittest discover -s scripts -p transport_test.py
+python3 -m unittest discover -s scripts -p test_transport.py
 python3 scripts/transport.py
 ```
 

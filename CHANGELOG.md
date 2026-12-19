@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-## 0.2.0-rc.3
+Version 0.2.0-rc.3 is under review. The published rc.2 kit is unchanged.
 
-Prepared for review as an unpublished candidate. The published rc.2 kit is unchanged.
+## 0.2.0-rc.3
 
 ### Paper and Fabric
 

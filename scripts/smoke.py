@@ -16,6 +16,15 @@ from client_runtime import prepare_client
 
 root = pathlib.Path(__file__).resolve().parent.parent
 
+def require_jei_preview(game):
+    image = game / "screenshots" / "lootproxy-zombie.png"
+    if not image.is_file() or image.is_symlink() or image.stat().st_size > 8 * 1024 * 1024:
+        raise RuntimeError("Missing or oversized JEI screenshot")
+    data = image.read_bytes()
+    if not data.startswith(b"\x89PNG\r\n\x1a\n") or not data.endswith(b"IEND\xaeB`\x82"):
+        raise RuntimeError("Incomplete JEI screenshot")
+
+
 def wait(proc,log,patterns,seconds,offset=0):
     print(f"Waiting for {log.name}: {patterns}",flush=True)
     started=time.monotonic()
@@ -159,7 +168,10 @@ def main():
         if scenario in {"all", "happy-path"}:
             client_phase("initial")
             disconnect("initial")
+            (client / "capture-jei-preview").touch()
             client_phase("reconnect")
+            wait(c, cl, [r"SMOKE: JEI preview capture finished"], 45)
+            require_jei_preview(client)
             disconnect("reconnect")
 
             reload_zombie_emerald()

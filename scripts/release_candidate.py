@@ -11,10 +11,13 @@ def api(repo, endpoint):
     proc = subprocess.run(["gh", "api", f"repos/{repo}/{endpoint}"], text=True, capture_output=True)
     if proc.returncode:
         # Only a confirmed 404 permits a new tag; authentication/transport errors are fatal.
-        if "(HTTP 404)" in proc.stderr:
+        if re.fullmatch(r"gh: [^\n]+ \(HTTP 404\)", proc.stderr.strip()):
             return None
         raise RuntimeError(f"GitHub API failed: {proc.stderr.strip()}")
-    return json.loads(proc.stdout)
+    result = json.loads(proc.stdout)
+    if not isinstance(result, dict):
+        raise RuntimeError("Unexpected GitHub API response")
+    return result
 
 
 def tag_target(repo, tag):
@@ -23,7 +26,7 @@ def tag_target(repo, tag):
         return None
     target = ref["object"]
     for _ in range(10):
-        if target["type"] == "commit":
+        if target["type"] == "commit" and re.fullmatch(r"[0-9a-f]{40}", target["sha"]):
             return target["sha"]
         if target["type"] != "tag":
             break
@@ -41,6 +44,117 @@ def record(message):
             print(message, file=summary)
 
 
+def require_main(repo, candidate):
+    head = api(repo, "git/ref/heads/main")
+    if not head or head["object"]["type"] != "commit" or head["object"]["sha"] != candidate:
+        raise RuntimeError("The selected candidate is no longer the current main commit")
+
+
+def check_remote(repo, tag, candidate, prerelease):
+    target = tag_target(repo, tag)
+    existing = api(repo, f"releases/tags/{tag}")
+    require_main(repo, candidate)
+    if target is None and existing is None:
+        return False
+    if (target == candidate and existing is not None and existing.get("tag_name") == tag
+            and existing.get("draft") is False and existing.get("prerelease") is prerelease):
+        return True
+    raise RuntimeError(f"Publication conflict for {tag} (target {target}, candidate {candidate}). "
+                       "Check the tag and release mode. Existing versions cannot be replaced.")
+
+
+def changes(version):
+    text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+    sections = re.split(r"^## (.+)$", text, flags=re.MULTILINE)
+    entries = [body.strip() for name, body in zip(sections[1::2], sections[2::2]) if name == version]
+    if len(entries) != 1 or not entries[0]:
+        raise RuntimeError(f"Expected one nonempty changelog section for {version}")
+    return entries[0]
+
+
+def notes(repo, tag, entry, assets):
+    def jars(prefix):
+        return "\n".join(f"- `{Path(name).name}` — SHA-256 `{digest}`"
+                         for name, digest in sorted(assets.items())
+                         if name.startswith("dist/" + prefix) and name.endswith(".jar"))
+
+    url = f"https://github.com/{repo}/blob/{tag}/README.md"
+    return f"""## LootProxyServer {tag}
+
+{entry}
+
+[Installation and dependencies]({url}#installation) · [Scope and limitations]({url}#scope)
+
+Verify the downloaded JARs against `SHA256SUMS` with `sha256sum -c SHA256SUMS`
+or `shasum -a 256 -c SHA256SUMS` on macOS before starting the game.
+
+### Server
+{jars("LootProxy")}
+
+Stop Paper. Remove the legacy plugin before migration. Install Native in
+`plugins/` and Access in `lib/`. Put its `-javaagent` argument before `-jar`.
+
+### Client
+{jars("Advanced")}
+
+Replace the old companion with this exact pair in `mods/`. See the
+[version table]({url}#compatibility) for Fabric Loader, Fabric API, JEI and MezzConfig.
+Compatible clients receive the server loot data. Reconnect after datapack reloads.
+
+### Rollback
+Stop the server, remove the agent argument and both server JARs together,
+then restore the previous server configuration and matching client profile.
+"""
+
+
+def release(args):
+    from ci_artifact import release_version, verify_manifest
+    if (not re.fullmatch(r"[0-9a-f]{40}", args.candidate)
+            or not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:-rc[.][0-9]+)?", args.version)
+            or args.version != release_version(Path.cwd())):
+        raise RuntimeError("Invalid or mismatched release identity")
+    prerelease = args.mode == "prerelease"
+    if prerelease != ("-rc." in args.version):
+        raise RuntimeError("Publication mode must match the stable or RC version")
+    tag = "v" + args.version
+    identity = args.repo, tag, args.candidate, prerelease
+    if check_remote(*identity):
+        record(f"Already published {tag} at {args.candidate}. No changes made.")
+        return
+    entry = changes(args.version)
+    if not args.publish:
+        record(f"Version {tag} available for {args.mode} publication. Read-only preflight.")
+        return
+    if args.certificate_dir is None:
+        raise RuntimeError("New release requires exact controlled performance certification")
+    from performance_certification import verify_certificate
+    verify_certificate(Path.cwd(), args.certificate_dir,
+                       Path("docs/performance-certification-budget.json"),
+                       args.candidate, args.run_id, args.approved_runner)
+    manifest = verify_manifest(Path.cwd(), args.candidate)
+    assets = sorted(name for name in manifest["artifacts"] if name.startswith("dist/"))
+    if set(assets) != {str(path) for path in Path("dist").iterdir()}:
+        raise RuntimeError("Distribution contains unverified or missing release assets")
+    body = notes(args.repo, tag, entry, manifest["artifacts"])
+    mode = ["--prerelease", "--latest=false"] if prerelease else ["--latest"]
+    if check_remote(*identity):
+        record(f"Already published {tag} at {args.candidate}. No changes made.")
+        return
+    # Creating a ref fails atomically if another writer took the name. Never
+    # update or delete a tag, even if a later check or asset upload fails.
+    subprocess.run(["gh", "api", "--method", "POST", f"repos/{args.repo}/git/refs",
+                    "-f", f"ref=refs/tags/{tag}", "-f", f"sha={args.candidate}", "--silent"], check=True)
+    require_main(args.repo, args.candidate)
+    if tag_target(args.repo, tag) != args.candidate or api(args.repo, f"releases/tags/{tag}") is not None:
+        raise RuntimeError(f"Publication conflict after reserving {tag}. Check the tag and release.")
+    subprocess.run(["gh", "release", "create", tag, *assets, "--repo", args.repo, "--verify-tag",
+                    "--target", args.candidate, *mode, "--title", f"LootProxyServer {args.version}",
+                    "--notes", body], check=True)
+    if not check_remote(*identity):
+        raise RuntimeError("Cannot confirm tag and release after creation")
+    record(f"Published {tag} ({args.mode}) for validated candidate {args.candidate}.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
@@ -49,35 +163,14 @@ def main():
     parser.add_argument("--certificate-dir", type=Path)
     parser.add_argument("--approved-runner", default=os.environ.get("LOOTPROXY_CERTIFICATION_RUNNER", ""))
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
+    parser.add_argument("--mode", choices=("prerelease", "stable"), default="prerelease")
+    parser.add_argument("--publish", action="store_true")
     args = parser.parse_args()
-    if not re.fullmatch(r"[0-9a-f]{40}", args.candidate) or not re.fullmatch(r"[0-9][A-Za-z0-9.+-]*", args.version):
-        raise RuntimeError("Invalid release identity")
-    tag = "v" + args.version
-    target = tag_target(args.repo, tag)
-    existing = api(args.repo, f"releases/tags/{tag}")
-    if target:
-        record(f"Publication intentionally skipped: {tag} already targets {target}; "
-               f"validated candidate {args.candidate}; existing release: {existing is not None}.")
-        return
-    if existing is not None:
-        raise RuntimeError(f"Release {tag} exists without a resolvable tag")
-    if args.certificate_dir is None:
-        raise RuntimeError("New release requires exact controlled performance certification")
-    from performance_certification import verify_certificate
-    verify_certificate(Path.cwd(), args.certificate_dir,
-                       Path("docs/performance-certification-budget.json"),
-                       args.candidate, args.run_id, args.approved_runner)
-    from ci_artifact import expected_artifacts
-    assets = sorted(path for path in expected_artifacts(Path.cwd()) if path.startswith("dist/"))
-    if set(assets) != {str(path) for path in Path("dist").iterdir()}:
-        raise RuntimeError("Distribution contains unverified or missing release assets")
-    subprocess.run(["gh", "release", "create", tag, *assets, "--repo", args.repo,
-                    "--target", args.candidate, "--prerelease", "--title", f"LootProxyServer {args.version}",
-                    "--notes", "Paper 26.3 with ALI 2.7.0 and ACI 1.7.0. See the README for installation."],
-                   check=True)
-    if tag_target(args.repo, tag) != args.candidate:
-        raise RuntimeError("Published tag does not resolve to the verified candidate")
-    record(f"Published {tag} for validated candidate {args.candidate}.")
+    try:
+        release(args)
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+        record(f"Release check or publication failed for {args.version}. Verify remote state before retrying.")
+        raise
 
 
 if __name__ == "__main__":

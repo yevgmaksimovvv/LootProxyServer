@@ -51,8 +51,23 @@ def save(name, value):
     temporary.replace(path)
 
 
-def output(cmd):
-    return subprocess.check_output(cmd, cwd=ROOT, text=True, stderr=subprocess.STDOUT, timeout=60)
+def output(cmd, *, env=None):
+    return subprocess.check_output(cmd, cwd=ROOT, text=True, stderr=subprocess.STDOUT,
+                                   timeout=60, env=env)
+
+
+def tool_versions():
+    # Version commands can echo JVM option values to stderr. Keep their output
+    # private and retain only the identifiers consumed by performance_budget.
+    probe_env = os.environ.copy()
+    for name in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS", "GRADLE_OPTS"):
+        probe_env.pop(name, None)
+    java = re.search(r"^OpenJDK Runtime Environment (Temurin-[0-9.]+\+[0-9]+)(?:[ \t]|$)",
+                     output(["java", "-version"], env=probe_env), re.M)
+    gradle = re.search(r"^Gradle [0-9.]+$", output(["gradle", "--version"], env=probe_env), re.M)
+    if java is None or gradle is None:
+        raise RuntimeError("Could not identify Temurin and Gradle versions")
+    return {"java": java[1], "gradle": gradle[0]}
 
 
 def extra_fixture():
@@ -165,7 +180,9 @@ def measurement_evidence(event, monitor, ticks_path, destination):
             monitor.join(timeout=3)
         finally:
             if ticks_path.exists():
-                shutil.copy2(ticks_path, destination)
+                temporary = destination.with_suffix(".tmp")
+                shutil.copy2(ticks_path, temporary)
+                temporary.replace(destination)
 
 
 def monitor_rss(process, destination, stop_event):
@@ -663,7 +680,7 @@ def run_benchmark(args):
     environment = {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or build_manifest.get("candidate_sha") or output(["git", "rev-parse", "HEAD"]).strip(),
         "checkout": output(["git", "rev-parse", "HEAD"]).strip(),
         "upstream": build_manifest.get("upstream_revision") or output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
-        "java": output(["java", "-version"]), "gradle": output(["gradle", "--version"]),
+        **tool_versions(),
         "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
         "runner_image": os.environ.get("ImageVersion", "local"),
         "runner_arch": os.environ.get("RUNNER_ARCH", "local"),
@@ -702,7 +719,15 @@ def run_guarded(work, expires, metadata, job_ends=None):
     diagnostics = Diagnostics(OUT, metadata)
     work_deadline = WorkDeadline(expires)
     stop_sampling = threading.Event()
-    sampler = threading.Thread(target=diagnostics.sample, args=(stop_sampling,), daemon=True)
+    sampler_errors = []
+
+    def sample_live_progress():
+        try:
+            diagnostics.sample(stop_sampling)
+        except Exception as error:
+            sampler_errors.append(safe_error(error))
+
+    sampler = threading.Thread(target=sample_live_progress, daemon=True)
     started = time.monotonic()
     sampler.start()
     outcome, status = "success", 0
@@ -720,13 +745,19 @@ def run_guarded(work, expires, metadata, job_ends=None):
     finally:
         # Snapshot before killing children so remaining processes and queue
         # entries are visible even if the workload never committed a result.
-        stop_sampling.set()
-        sampler.join(timeout=2)
         work_phases = journal.records.copy()
         cleanup = "complete"
         processes = {}
+        sampling = {"status": "complete"}
         try:
-            processes = diagnostics.snapshot()
+            stop_sampling.set()
+            sampler.join(timeout=2)
+            if sampler.is_alive():
+                sampling = {"status": "join-timeout"}
+            else:
+                if sampler_errors:
+                    sampling = {"status": "failed", "error": sampler_errors[0]}
+                processes = diagnostics.snapshot()
         except OSError as error:
             print("BENCHMARK OBSERVATION FAILED " + safe_error(error), flush=True)
             status = status or 1
@@ -743,6 +774,9 @@ def run_guarded(work, expires, metadata, job_ends=None):
                 print("BENCHMARK CLEANUP FAILED " + safe_error(error), flush=True)
                 cleanup = "failed"
                 status = status or 1
+        if sampling["status"] != "complete":
+            print("BENCHMARK SAMPLING FAILED " + json.dumps(sampling), flush=True)
+            status = status or 1
         for actor, row in processes.items():
             row["returncode"] = diagnostics.processes[actor][0].returncode
         last = next((record for record in reversed(work_phases) if record["status"] != "success"),
@@ -754,7 +788,7 @@ def run_guarded(work, expires, metadata, job_ends=None):
         finished = time.monotonic()
         write_json(OUT / "diagnostics.json", {
             "schema": 1, **metadata, "outcome": outcome if outcome != "success" or status == 0 else "failed",
-            "exit_code": status, "cleanup": cleanup,
+            "exit_code": status, "cleanup": cleanup, "sampler": sampling,
             "elapsed_seconds": round(finished - started, 3),
             "work_budget_seconds": round(expires - started, 3),
             "remaining_job_seconds": round(job_ends - finished, 3) if job_ends is not None else None,

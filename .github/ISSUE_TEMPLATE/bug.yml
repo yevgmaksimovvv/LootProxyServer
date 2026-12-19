@@ -1,0 +1,47 @@
+name: Bug report
+description: Report incorrect loot, connection problems or setup failures
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. [Report vulnerabilities privately](https://github.com/yevgmaksimovvv/LootProxyServer/security/advisories/new).
+        Remove tokens, personal identifiers, addresses, local paths and unrelated logs. Never upload a full server archive.
+  - type: input
+    id: version
+    attributes:
+      label: LootProxyServer release or commit SHA
+      description: Include the source of the Native, Access, ALI and ACI JARs.
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Paper build, Minecraft and Java versions
+    validations:
+      required: true
+  - type: textarea
+    id: client
+    attributes:
+      label: Client versions
+      description: List Fabric Loader, Fabric API, ALI, ACI, JEI and MezzConfig. Mention other relevant mods or plugins.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps and minimal datapack
+      description: Provide just the affected table or a small reproducer. Include the item, source and reload or reconnect steps.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized log excerpts
+      description: Include only the relevant server startup, snapshot and client receipt lines.
+      render: text

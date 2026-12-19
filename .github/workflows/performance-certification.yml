@@ -7,6 +7,11 @@ on:
         description: Exact current main SHA to validate and certify.
         required: true
         type: string
+      publication_mode:
+        description: Stable explicitly marks a stable version as Latest. Ignored for dry runs.
+        type: choice
+        options: [prerelease, stable]
+        default: prerelease
       publish:
         description: Publish a new version only after all checks and certification pass.
         required: false
@@ -38,6 +43,16 @@ jobs:
         with:
           ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
+
+      - name: Check release intent before the controlled build
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.publication_mode }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^releaseVersion=//p' native/gradle.properties)"
+          python3 scripts/release_candidate.py --version "$version" --candidate "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --mode "$MODE"
 
       - name: Require approved runner and reviewed controlled references
         env:
@@ -131,10 +146,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          MODE: ${{ inputs.publication_mode }}
           LOOTPROXY_CERTIFICATION_RUNNER: ${{ vars.LOOTPROXY_CERTIFICATION_RUNNER }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
           python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
           version="$(sed -n 's/^releaseVersion=//p' native/gradle.properties)"
-          python3 scripts/release_candidate.py --version "$version" --candidate "$CANDIDATE_SHA" --repo "$GITHUB_REPOSITORY" --certificate-dir certification-evidence
+          python3 scripts/release_candidate.py --version "$version" --candidate "$CANDIDATE_SHA" --repo "$GITHUB_REPOSITORY" --certificate-dir certification-evidence --mode "$MODE" --publish

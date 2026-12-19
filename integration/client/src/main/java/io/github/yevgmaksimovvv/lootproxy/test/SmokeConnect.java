@@ -20,7 +20,7 @@ public final class SmokeConnect implements ClientModInitializer {
     private String phase = "";
     private boolean joined, passed;
     private int ticks;
-    private int previewTick;
+    private int previewTick, previewFrames;
     private long previousGeneration;
     private final PerformanceClient performance = new PerformanceClient();
 
@@ -58,9 +58,16 @@ public final class SmokeConnect implements ClientModInitializer {
             }
             if (joined && passed) performance.tick(client);
             // Capture only the disposable happy-path fixture after its JEI assertions.
-            if (joined && passed && previewTick > 0) {
-                if (ticks == previewTick) JeiProbe.showZombieDrop();
-                if (ticks == previewTick + 40) {
+            if (joined && passed && previewTick > 0 && ticks >= previewTick) {
+                // World loading and recipe updates can replace the screen after login.
+                // Wait for chat to fade and require the actual JEI screen to remain visible.
+                if (!(screen instanceof mezz.jei.api.runtime.IRecipesGui)) {
+                    previewFrames = 0;
+                    if (screen == null && (ticks - previewTick) % 20 == 0) {
+                        LOG.info("SMOKE: opening the indexed zombie drop in JEI");
+                        JeiProbe.showZombieDrop();
+                    }
+                } else if (++previewFrames >= 40) {
                     previewTick = 0;
                     net.minecraft.client.Screenshot.grab(client.gameDirectory, "lootproxy-zombie.png",
                             client.gameRenderer.mainRenderTarget(), 1,
@@ -78,7 +85,7 @@ public final class SmokeConnect implements ClientModInitializer {
                         && JeiProbe.verify("reload".equals(phase) || "recovery".equals(phase))) {
                     passed = true;
                     if ("reconnect".equals(phase) && Files.exists(Path.of("capture-jei-preview")))
-                        previewTick = ticks + 20;
+                        previewTick = ticks + 260;
                     if (phase.startsWith("perf-"))
                         LOG.info("PERF INITIAL READY {} {}", phase, System.currentTimeMillis());
                     LOG.info("NATIVE SMOKE PASS: ALI JEI parity fixtures [{}]", phase);

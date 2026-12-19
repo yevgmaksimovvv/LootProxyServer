@@ -1,5 +1,6 @@
 """Deterministic policy fixtures; historical logs are not raw artifact replays."""
 import copy
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -7,7 +8,9 @@ import unittest
 
 import performance_evaluator as evaluator
 from concurrency_evaluator import aggregate
-from performance_budget import identity, reference_limits
+from performance_budget import controlled_identity, provenance, receipt_bytes, reference_limits
+from performance_measurements import reload_check
+from performance_replay import PAIRED_FILES, PAIRED_TRIALS
 import test_concurrency_evaluator as capacity_fixtures
 import test_performance_evaluator as paired_fixtures
 import test_performance_budget as historical
@@ -30,15 +33,26 @@ def fixture_budget(env, runner_name="controlled-test"):
                    ("steady_p95_mspt", 2, 2), ("steady_tps_loss", -20, -20),
                    ("post_gc_heap_bytes", 10000, 10000), ("post_gc_rss_kib", 1000, 1000),
                    ("common_peak_rss_kib", 2000, 2000))}
-    return {"schema": 1, "runner_name": runner_name, "profiles": [
-        {"identity": identity(env), "references": [
-            {"run_id": 1, "candidate": "a"*40, "metrics": metrics},
-            {"run_id": 2, "candidate": "c"*40, "metrics": metrics}]}]}
+    machine = controlled_identity(env)
+    references = []
+    for run, char in ((1, "a"), (2, "c")):
+        ref = {"run_id": run, "run_attempt": 1, "repository": "example/LootProxyServer",
+               **provenance("example/LootProxyServer", run, 1),
+               "candidate": char*40, "metrics": metrics,
+               "build_manifest_sha256": char*64, "evidence_sha256": {name: char*64 for name in PAIRED_FILES},
+               "reload_check": reload_check({trial: 4 for trial in PAIRED_TRIALS})}
+        references.append({**ref, "reference_sha256": hashlib.sha256(receipt_bytes(machine, ref)).hexdigest()})
+    return {"schema": 1, "runner_name": runner_name, "profiles": [{"identity": machine, "references": references}]}
 
 
 def paired_environment(env):
-    return {**capacity_fixtures.ConcurrencyEvidenceTests().evidence()[1], **env,
-            "concurrency": None, "runner_image": "controlled-image-1"}
+    return {**capacity_fixtures.ConcurrencyEvidenceTests().evidence()[1],
+            "runner_name": "controlled-test", "runner_environment": "self-hosted",
+            "runner_arch": "X64", "java": "Temurin-25.0.5.1+2", "paired_evidence_schema": 1,
+            "seed": 10, "tick_target": 20, "rss_sample_seconds": 0.2, "client_heap": "512m/2g",
+            "client_launch_mode": "prepared-java", "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
+            "mezz_config": "0.7.1", "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3",
+            "jrei_proxy": "26.3.1", **env, "concurrency": None, "runner_image": "controlled-image-1"}
 
 
 class PairedPolicyTests(unittest.TestCase):

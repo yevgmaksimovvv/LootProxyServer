@@ -27,6 +27,9 @@ class CertificationTests(unittest.TestCase):
         self.budget = self.root / "budget.json"
         self.candidate = "b" * 40
         self.runner = "controlled-test"
+        image = patch.dict("os.environ", {"LOOTPROXY_CERTIFICATION_IMAGE": "controlled-image-1"})
+        image.start()
+        self.addCleanup(image.stop)
         self.run_id = "1234"
         self.run_attempt = "2"
         properties = self.root / "native/gradle.properties"
@@ -254,7 +257,7 @@ class CertificationTests(unittest.TestCase):
     def test_no_approved_controlled_budget_blocks_preflight(self):
         write_json(self.budget, {"schema": 1, "runner_name": None, "profiles": []})
         with self.assertRaisesRegex(RuntimeError, "Certification unavailable"):
-            configuration(self.budget, self.runner)
+            configuration(self.budget, self.runner, candidate=self.candidate)
 
     def test_hosted_cli_passes_noisy_evidence_and_strict_cli_rejects_it(self):
         write_fixture(self.evidence, self.binding, noisy=True)

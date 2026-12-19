@@ -11,8 +11,9 @@ def directory_bytes(path):
 
 
 class PhaseEvidence:
-    def __init__(self, path):
+    def __init__(self, path, *, error_detail=str):
         self.path = path
+        self.error_detail = error_detail
         self.records = []
 
     def flush(self):
@@ -33,11 +34,12 @@ class PhaseEvidence:
             yield record
         except BaseException as error:
             record["status"] = "cancelled" if isinstance(error, (KeyboardInterrupt, SystemExit)) else "failed"
-            record["error"] = str(error)[-5000:]
+            record["error"] = self.error_detail(error)[-5000:]
             raise
         else:
             record["status"] = "success"
         finally:
+            record["ended_ms"] = time.time_ns() // 1_000_000
             record["elapsed_seconds"] = round(time.monotonic() - start, 3)
             self.flush()
             print("PHASE END " + json.dumps(record), flush=True)

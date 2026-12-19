@@ -61,6 +61,16 @@ public final class JeiProbe implements IModPlugin {
         runtime = null;
     }
 
+    static void showZombieDrop() {
+        var focus = runtime.getJeiHelpers().getFocusFactory().createFocus(
+                RecipeIngredientRole.OUTPUT, VanillaTypes.ITEM_STACK, Items.NETHER_STAR.getDefaultInstance());
+        var manager = runtime.getRecipeManager();
+        var drops = manager.createRecipeLookup(ENTITY).limitFocus(List.of(focus)).get()
+                .filter(row -> row.type().variant().toString().equals("minecraft:entities/zombie")).toList();
+        require(drops.size() == 1, "Expected one indexed zombie override for the preview");
+        runtime.getRecipesGui().showRecipes(manager.getRecipeCategory(ENTITY), drops, List.of(focus));
+    }
+
     static boolean verify(boolean reloaded) {
         if (runtime == null) return false;
 

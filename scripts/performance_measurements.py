@@ -5,6 +5,58 @@ import statistics
 MEASUREMENT_SCHEMA = 2
 RSS_PADDING_MS = 200
 RELOAD_TARGET_MS = 1000
+STEADY_WARMUP_SECONDS = 5
+RELOAD_SETTLE_SECONDS = 3
+POST_GC_SECONDS = 2
+TRANSFER_COOLDOWN_SECONDS = 12
+TRANSFER_LEAD_MS = 2500
+# The minimum interval enforced by the bridge's TransferQueue for one player.
+SERVER_REQUEST_INTERVAL_MS = 10_000
+NS_PER_SECOND = 1_000_000_000
+
+
+def validate_paired_delays(steady, reload, gc):
+    intervals = (("Steady warm-up", STEADY_WARMUP_SECONDS, steady.get("warmup_elapsed_ns"),
+                  steady["started_ms"], steady["tick_bounds_ms"][0]),
+                 ("Post-reload settling", RELOAD_SETTLE_SECONDS, gc.get("reload_settle_elapsed_ns"),
+                  reload["ended_ms"], gc["started_ms"]),
+                 ("Post-GC sampling", POST_GC_SECONDS, gc.get("sampling_elapsed_ns"),
+                  gc["gc_start_ms"], gc["ended_ms"]))
+    for label, minimum, elapsed, start, end in intervals:
+        bounds(start, end)
+        # The sleep is measured with a monotonic clock. The Unix interval must also
+        # cover the required span because tick and RSS samples use that clock.
+        if type(elapsed) is not int or elapsed < minimum * NS_PER_SECOND or end - start < minimum * 1000:
+            raise ValueError(f"{label} lacks evidence for the minimum of {minimum} seconds")
+
+
+def transfer_cooldown_deadline(ready_since, names):
+    return max(ready_since[name] for name in names) + TRANSFER_COOLDOWN_SECONDS * NS_PER_SECOND
+
+
+def validate_transfer_schedule(cooldown, waiting, clients, ready_since):
+    names = {client["client"] for client in clients}
+    ended_ns = cooldown.get("ready_monotonic_ns")
+    if type(ended_ns) is not int or ended_ns < transfer_cooldown_deadline(ready_since, names):
+        raise ValueError("Transfer cooldown ended before clients were ready")
+    scheduled = waiting.get("scheduled_send_ms")
+    if (type(scheduled) is not int or scheduled < cooldown["ended_ms"] + TRANSFER_LEAD_MS
+            or any(client["first_send_ms"] < scheduled for client in clients)):
+        raise ValueError("Explicit transfer did not respect the scheduled send lead")
+    observed = waiting.get("ready_monotonic_ns")
+    if (not isinstance(observed, dict) or set(observed) != names
+            or any(type(value) is not int or value < ended_ns for value in observed.values())):
+        raise ValueError("Invalid monotonic client readiness observations")
+
+
+def validate_request_spacing(waves):
+    previous = {}
+    for wave in waves.values():
+        for name, capture in wave["server_requests"]:
+            stamp = int(capture)
+            if name in previous and stamp - previous[name] < SERVER_REQUEST_INTERVAL_MS:
+                raise ValueError(f"Requests for the same player are too close: {name}")
+            previous[name] = stamp
 
 
 def read_ticks(path):

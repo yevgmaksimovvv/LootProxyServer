@@ -6,7 +6,8 @@ from math import isfinite
 from paper_runtime import load_pin
 from performance_evaluator import evaluate_pair, harness_outcome, positive_integer, require_schema
 from performance_measurements import (MEASUREMENT_SCHEMA, RSS_PADDING_MS, bounds, memory_metrics,
-                                      read_rss, read_ticks, reload_metrics, window)
+                                      read_rss, read_ticks, reload_metrics, validate_paired_delays,
+                                      validate_request_spacing, validate_transfer_schedule, window)
 
 EVIDENCE_SCHEMA = 1
 PAIRED_TRIALS = ("pair-1-baseline", "pair-1-enabled", "pair-2-enabled",
@@ -161,7 +162,7 @@ def completions(phase, names):
     return [completed[name] for name in names]
 
 
-def replay_transfers(phases, wave, names):
+def replay_transfers(phases, wave, names, ready_since):
     with phases.inside("transfer-wave", wave=wave, clients=len(names)) as interval:
         cooldown = phases.take("transfer-cooldown", wave=wave)
         wait = phases.take("transfer-wait", wave=wave, pattern=(
@@ -180,6 +181,8 @@ def replay_transfers(phases, wave, names):
             bounds(client["data_observed_ms"], observed["observed_ms"])
             client["completion_seconds"] = (client["complete_ms"] - client["first_send_ms"]) / 1000
             clients.append(client)
+        validate_transfer_schedule(cooldown, wait, clients, ready_since)
+        ready_since.update(wait["ready_monotonic_ns"])
         return {"clients": clients, "server_requests": wait["server_requests"]}
 
 
@@ -191,7 +194,8 @@ def replay_trial(phases, paths, label, steady_seconds, network):
         started = launch["process_start_ms"]
         with phases.inside("paper-startup", trial=label, enabled=enabled) as startup:
             wait_ready(phases, label, startup)
-        steady = idle_bounds(phases.take("steady", trial=label), steady_seconds)
+        steady_phase = phases.take("steady", trial=label)
+        steady = idle_bounds(steady_phase, steady_seconds)
         with phases.inside("reload", trial=label, enabled=enabled) as reload:
             wait = phases.take("wait-log", actor=label, pattern=r"PERF RELOAD (\d+)")
             if reload["command_ms"] > wait["started_ms"]:
@@ -201,6 +205,7 @@ def replay_trial(phases, paths, label, steady_seconds, network):
                 snapshot_wait(phases, label, reload["publication_ms"])
         gc = phases.take("post-gc", trial=label)
         bounds(gc["started_ms"], gc["gc_start_ms"])
+        validate_paired_delays(steady_phase, reload, gc)
         client_start = None
         transfer_windows = {}
         if label == "pair-3-enabled":
@@ -215,15 +220,18 @@ def replay_trial(phases, paths, label, steady_seconds, network):
             initial = phases.take("client-initial-wave", clients=2,
                                   pattern=r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]")
             completions(initial, names)
+            initial_ready = positive_integer(initial["ready_monotonic_ns"], "initial client readiness")
+            ready_since = dict.fromkeys(names, initial_ready)
             idle = phases.take("two-client-idle", trial=label)
             transfer_windows["two_client_idle"] = idle_bounds(idle, steady_seconds)
             for wave, window_name, active in (("single", "single_transfer", names[:1]),
                                               ("overlap", "two_transfers", names)):
-                group = replay_transfers(phases, wave, active)
+                group = replay_transfers(phases, wave, active, ready_since)
                 network[wave] = group
                 clients = group["clients"]
                 transfer_windows[window_name] = (min(c["first_send_ms"] for c in clients),
                                                  max(c["complete_ms"] for c in clients))
+            validate_request_spacing(network)
         cleanup = phases.take("trial-cleanup", trial=label)
 
     ticks = read_ticks(paths[label + "-ticks.tsv"])

@@ -57,6 +57,51 @@ class ReplayOrderTests(unittest.TestCase):
         self.phase("world-warmup")["started_ms"] += 2
         self.rejected("Process start outside launch owner")
 
+    def test_steady_warmup_cannot_be_removed(self):
+        steady = self.phase("steady", trial="pair-1-baseline")
+        steady["started_ms"] = steady["tick_bounds_ms"][0]
+        self.rejected("Steady warm-up")
+
+    def test_reload_settle_cannot_be_shortened(self):
+        gc = self.phase("post-gc", trial="pair-1-baseline")
+        gc["started_ms"] -= 1
+        self.rejected("Post-reload settling")
+
+    def test_short_post_gc_is_invalid_even_when_rss_and_summaries_agree(self):
+        label = "pair-1-baseline"
+        gc = self.phase("post-gc", trial=label)
+        gc["ended_ms"] = gc["gc_start_ms"] + 101
+        path = self.root / "trials.json"
+        trials = read_json(path)
+        first = trials[0]
+        common_start, _ = first["common_rss_bounds_ms"]
+        first["common_rss_bounds_ms"][1] = first["post_gc_bounds_ms"][1] = gc["ended_ms"]
+        rss = (self.root / (label + "-rss.tsv")).read_text(encoding="utf-8").splitlines()
+        first["common_rss_samples"] = sum(common_start <= int(row.split("\t")[0]) < gc["ended_ms"] for row in rss)
+        write_json(path, trials)
+        self.rejected("Post-GC sampling")
+
+    def test_same_player_cannot_request_again_before_server_cooldown(self):
+        write_fixture(self.root, {"candidate": self.candidate, "checkout": self.candidate}, short_request_gap=True)
+        self.records = read_json(self.journal)
+        self.rejected("Transfer cooldown ended before clients were ready")
+        single_receipt = self.phase("transfer-wait", wave="single")["ready_monotonic_ns"]["perf-PerfAlpha"]
+        claimed_ready = single_receipt + 12_000_000_000
+        self.phase("transfer-cooldown", wave="overlap")["ready_monotonic_ns"] = claimed_ready
+        overlap = self.phase("transfer-wait", wave="overlap")
+        overlap["ready_monotonic_ns"] = dict.fromkeys(overlap["completed"], claimed_ready + 1_000_000_000)
+        self.rejected("Requests for the same player are too close")
+
+    def test_scheduled_send_lead_cannot_be_shortened(self):
+        waiting = self.phase("transfer-wait", wave="single")
+        waiting["scheduled_send_ms"] -= 1
+        self.rejected("Explicit transfer did not respect the scheduled send lead")
+
+    def test_wall_clock_alone_does_not_prove_a_sleep(self):
+        gc = self.phase("post-gc", trial="pair-1-baseline")
+        gc["sampling_elapsed_ns"] -= 1
+        self.rejected("Post-GC sampling")
+
     def test_collection_cannot_start_before_paper_launch_returns(self):
         launch = self.phase("paper-launch", actor="pair-1-baseline")
         startup = self.phase("paper-startup", trial="pair-1-baseline")

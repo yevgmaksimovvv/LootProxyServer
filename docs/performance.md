@@ -97,7 +97,9 @@ empty; preflight fails before requesting a self-hosted runner. Hosted
 reference profiles are not controlled reference profiles. No automatic
 release is published by ordinary CI.
 
-Complete these steps before a controlled run.
+The [private routing probe](controlled-runner.md#verified-private-route) reached a disposable worker. It provides no budget or certificate. The workflows below require a separately authorized organization group and remain inactive.
+
+Complete these steps before a controlled run on that route.
 
 1. Establish [controlled runner isolation](controlled-runner.md) and run the
    read-only identity probe. Require a fresh Linux worker, protected main

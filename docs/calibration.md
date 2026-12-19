@@ -1,6 +1,6 @@
 # Controlled performance calibration
 
-**Blocked.** The [organization runner route](controlled-runner.md) is unconfigured and the [controlled budget](performance-certification-budget.json) has no approved references. Keep certification disabled until the route, measurements and budget have been reviewed. The offline tests use temporary synthetic data only.
+**Blocked.** The [private probe](controlled-runner.md#verified-private-route) verified routing only. The organization route used by the workflows below is unconfigured and the [controlled budget](performance-certification-budget.json) has no approved references. Keep certification disabled until the route, measurements and budget have been reviewed. The offline tests use temporary synthetic data only.
 
 ## Select the controls before measuring the candidate
 

@@ -1,5 +1,336 @@
 {
-  "schema": 1,
-  "runner_name": null,
-  "profiles": []
+  "profiles": [
+    {
+      "identity": {
+        "aci": "1.7.0",
+        "ali": "2.7.0",
+        "architecture": "aarch64",
+        "client_heap": "512m/2g",
+        "client_launch_mode": "prepared-java",
+        "cpu_count": 4,
+        "cpu_model": "Apple M4",
+        "cpu_model_source": "owner-attested-host",
+        "extra_tables": 1536,
+        "fabric_api": "0.168.0+26.3",
+        "fabric_loader": "0.19.5",
+        "fixture_sha256": "c5b3c0786d0c3a58c4041dd8c7ec8700e05dcce4278b243abcb32fccedc19b69",
+        "gradle_version": "9.7.1",
+        "java_flags": [
+          "-Xms1g",
+          "-Xmx3g",
+          "-Dlootproxy.benchmark=true",
+          "-Ddisable.watchdog=true"
+        ],
+        "java_version": "Temurin-25.0.5.1+2",
+        "jei": "31.24.0.132",
+        "jrei_proxy": "26.3.1",
+        "lscpu_cpu_model": "-",
+        "measurement_schema": 2,
+        "mezz_config": "0.7.1",
+        "paired_evidence_schema": 2,
+        "paper_build": 272,
+        "ram_gib_rounded": 8,
+        "ram_kib": 8112276,
+        "rss_sample_seconds": 0.2,
+        "runner_arch": "ARM64",
+        "runner_environment": "self-hosted",
+        "runner_image": "lps-noble-arm-server-rosetta-988fa609-v3",
+        "runner_name": "lps-reference-x64",
+        "seed": 10,
+        "steady_seconds": 15,
+        "tick_target": 20,
+        "trials": 3,
+        "upstream": "c8818b43eb006f68c342e40096ff1efa3e120fd9"
+      },
+      "references": [
+        {
+          "build_manifest_sha256": "bfd9fc93095069de40f650324d8b8d0a67f6977d8087ea7f2eb5e832d7a04555",
+          "candidate": "fd20fdf87aab4b0a5ee9cb343673380047953776",
+          "evidence_sha256": {
+            "environment.json": "b4b16b2491cbd1d3973a965c26966e7e49de8c6590679527aeccec9bd6233df1",
+            "evaluation.json": "fc3b8df4d489c1efa1d6c8cd3137fd76b76dd5248740049726926e299096ac94",
+            "harness-exit-code.txt": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+            "network.json": "bf5f1850df53673a3ed5ce1c16201ff628b6886baee7d058dea7c20f443ad10d",
+            "pair-1-baseline-rss.tsv": "656abf96e45b9be612533391cfb89c6dd9921c5609746ec703f3495a83fbd06e",
+            "pair-1-baseline-ticks.tsv": "4185e6709f23531c676412bc571a4640a9db22912d88af682f71c49818e48f3f",
+            "pair-1-enabled-rss.tsv": "93eb037fb3fcad5be3b6be99b0cdf6ce3cbb708252bbb800e7827fd303a98c4d",
+            "pair-1-enabled-ticks.tsv": "5e0b421310436c47c927cb4e070a5c3a929b2b5eeab1b1a57da52bed7bb3d148",
+            "pair-2-baseline-rss.tsv": "92323e52f5c533c013c694b040af69bb2a969a18b764d3017d050f048a094614",
+            "pair-2-baseline-ticks.tsv": "ac1223ec361c83f0b193b061e4cf5f1eb44d83dd727d8f9f2851e0cbbb3d6f83",
+            "pair-2-enabled-rss.tsv": "2d9ee41a71b458ad51166c7ad421a7e1ea33e7f425f06becd16883e6f6e4716a",
+            "pair-2-enabled-ticks.tsv": "699813d72763c81010302904a1f5fc348a833a1d72a286ed09490d119355273b",
+            "pair-3-baseline-rss.tsv": "14e9170ac4390b40e0fffe37d39372057f3988ca3407a99e77e37b6b20bda771",
+            "pair-3-baseline-ticks.tsv": "3948311d50ba07a6377b11a373ddc9e7cc5c4ba30979321e70f0462d81c4988c",
+            "pair-3-enabled-rss.tsv": "9541fa0e6f969825ab83f9e9d4a07f0971417149754d5461548c4d228712f178",
+            "pair-3-enabled-ticks.tsv": "378f0727f6639c0f4aa34dd81c91ca7017ddc6f5d2f42f0f444fdda7704a3645",
+            "paper-build.json": "16feb036c60a4670d47f10c64fb3e3c8f54df7938cc41861228d92017cb328cb",
+            "phases.json": "7db940f5b4413734a285dc7faee219bc08062360b4c7338a64b37b8ee6f82bd3",
+            "trials.json": "52bbec4a1fabcd39db3d3573d01663b5df9de6aa2a3a8a0b181e81bd3e613238"
+          },
+          "metrics": {
+            "common_peak_rss_kib": {
+              "baseline": [
+                1437832,
+                1527076,
+                1437492
+              ],
+              "enabled": [
+                1485868,
+                1889876,
+                1454348
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                272400520,
+                273667352,
+                271911472
+              ],
+              "enabled": [
+                277575936,
+                277389152,
+                278814376
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1437824,
+                1439672,
+                1437484
+              ],
+              "enabled": [
+                1485848,
+                1889876,
+                1454324
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                994,
+                600,
+                626
+              ],
+              "enabled": [
+                1098,
+                1299,
+                1268
+              ]
+            },
+            "startup_ready_ms": {
+              "baseline": [
+                6586,
+                4617,
+                5134
+              ],
+              "enabled": [
+                30428,
+                5427,
+                6365
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                1.196917,
+                1.749667,
+                1.562208
+              ],
+              "enabled": [
+                1.221459,
+                1.528,
+                1.599083
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20.005352602703063,
+                -20.00669120107059,
+                -19.993313273152793
+              ],
+              "enabled": [
+                -19.989303382805186,
+                -20.00133342222815,
+                -19.998662296836333
+              ]
+            }
+          },
+          "reference_sha256": "2c7718e80b74ceebae94477e1324be90079b32f337f17072d9dd62f1bfbc5552",
+          "reload_check": {
+            "exceeded": [
+              "pair-1-enabled",
+              "pair-2-enabled",
+              "pair-3-enabled"
+            ],
+            "policy": "diagnostic",
+            "target_ms": 1000,
+            "worst_ticks_ms": {
+              "pair-1-baseline": 988.822334,
+              "pair-1-enabled": 1056.366542,
+              "pair-2-baseline": 583.438709,
+              "pair-2-enabled": 1254.185709,
+              "pair-3-baseline": 600.597834,
+              "pair-3-enabled": 1236.791543
+            }
+          },
+          "repository": "yevgmaksimovvv/LootProxyServer-cert",
+          "repository_id": "1503458288",
+          "run_attempt": 1,
+          "run_id": 50528058746,
+          "run_url": "https://github.com/yevgmaksimovvv/LootProxyServer-cert/actions/runs/50528058746/attempts/1",
+          "source": {
+            "ref": "refs/heads/main",
+            "repository": "yevgmaksimovvv/LootProxyServer",
+            "repository_id": "1482597314",
+            "sha": "fd20fdf87aab4b0a5ee9cb343673380047953776"
+          },
+          "workflow_ref": "yevgmaksimovvv/LootProxyServer-cert/.github/workflows/reference.yml@refs/heads/main",
+          "workflow_sha": "c7dfb5e3d57e6cbefc69d81102891bf6a6efb76b"
+        },
+        {
+          "build_manifest_sha256": "c0889ad0cf9a59669cb2b9c83078f6e588e98d83cd0bf24c927c4a585d70949f",
+          "candidate": "49441cf78fbed4abf4908c47b7f6111d4f61ecfd",
+          "evidence_sha256": {
+            "environment.json": "6bf46e97f712235eecdb705bdf27cbc7f6cbd9bda1c59125ed78891ccc219f46",
+            "evaluation.json": "1ff887ccc52be383bd9c89aa5f26e196df9f8779b3e47590d1d492a71ae801ce",
+            "harness-exit-code.txt": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+            "network.json": "d54054bad3982505628d3acc057e0b69a3c1e412b5c3d1446c16962ebe164b01",
+            "pair-1-baseline-rss.tsv": "1941da65924e465858c816f7a092bbafb2c04ad0b2ea69011129356542a800d6",
+            "pair-1-baseline-ticks.tsv": "37afe51e36e42b3da047cfa858652c61410b8d01cbc3e737483ff167c7d3428b",
+            "pair-1-enabled-rss.tsv": "f714d412795aadfd143f2324982c343ac89dd8434abeb3148bbefa055b8b683b",
+            "pair-1-enabled-ticks.tsv": "2819b533511ac321741312ce8e8512527ad43441c39307e00e3545e3cd058c07",
+            "pair-2-baseline-rss.tsv": "63921594a988210a86088dc24283face894a093cf0e2a58a4c8aef097e19f6d6",
+            "pair-2-baseline-ticks.tsv": "c9851f577bee8277727ffd21eff227bf8e414ed3410d1298adaabd3c11216f51",
+            "pair-2-enabled-rss.tsv": "6ef6893f418b1a4a9bd6417761791505407c4311fc0afca396aa69db4efde622",
+            "pair-2-enabled-ticks.tsv": "3d1dea474cd07bd33191de8bda0e8643efd2536ff76f3f946f85fa7ebea1722b",
+            "pair-3-baseline-rss.tsv": "c6f642ed9050587b9fb749d78fff9670452ab2b0351e2190b0c0df96f17ef3eb",
+            "pair-3-baseline-ticks.tsv": "e3cdda0eac800bf1a2fbbfd95945544761be25bef9340ab65503674f4704e065",
+            "pair-3-enabled-rss.tsv": "5848fc362c5928a4c00009ab2cb74a77a6093827ad6867c62617f3665b92899f",
+            "pair-3-enabled-ticks.tsv": "2201365714fae77149a00dcf3ea808f8c52db43948750d5cbe6ed087fd1b5b48",
+            "paper-build.json": "16feb036c60a4670d47f10c64fb3e3c8f54df7938cc41861228d92017cb328cb",
+            "phases.json": "1975f2fa33f9d64badee1669dcdb8731c9fa966ed4d47563123e7e9b29baefd6",
+            "trials.json": "b92afab0bfce8117dc1967b539bfef8ea060648e1d15f04bd0346fca16010907"
+          },
+          "metrics": {
+            "common_peak_rss_kib": {
+              "baseline": [
+                1450288,
+                1437296,
+                1440148
+              ],
+              "enabled": [
+                1471232,
+                1942472,
+                1462884
+              ]
+            },
+            "post_gc_heap_bytes": {
+              "baseline": [
+                272118472,
+                272646000,
+                272563600
+              ],
+              "enabled": [
+                277828072,
+                277806504,
+                277655696
+              ]
+            },
+            "post_gc_rss_kib": {
+              "baseline": [
+                1450288,
+                1437288,
+                1440140
+              ],
+              "enabled": [
+                1471164,
+                1942472,
+                1462852
+              ]
+            },
+            "reload_ready_ms": {
+              "baseline": [
+                3144,
+                841,
+                935
+              ],
+              "enabled": [
+                1126,
+                1336,
+                2622
+              ]
+            },
+            "startup_ready_ms": {
+              "baseline": [
+                6425,
+                4624,
+                4610
+              ],
+              "enabled": [
+                17635,
+                5679,
+                6083
+              ]
+            },
+            "steady_p95_mspt": {
+              "baseline": [
+                0.959,
+                1.416875,
+                1.558
+              ],
+              "enabled": [
+                1.27275,
+                1.623,
+                1.611333
+              ]
+            },
+            "steady_tps_loss": {
+              "baseline": [
+                -20.002675943270003,
+                -20.008029978586723,
+                -20.001337882132585
+              ],
+              "enabled": [
+                -20.012047386386453,
+                -19.993313273152793,
+                -20.010708071208672
+              ]
+            }
+          },
+          "reference_sha256": "116a7084a33e70ab2aff96d65eb2991e21830a0d8c56585135aa6c9af8c90e70",
+          "reload_check": {
+            "exceeded": [
+              "pair-1-baseline",
+              "pair-1-enabled",
+              "pair-2-enabled",
+              "pair-3-enabled"
+            ],
+            "policy": "diagnostic",
+            "target_ms": 1000,
+            "worst_ticks_ms": {
+              "pair-1-baseline": 3111.375668,
+              "pair-1-enabled": 1087.069334,
+              "pair-2-baseline": 809.616208,
+              "pair-2-enabled": 1284.438626,
+              "pair-3-baseline": 877.233042,
+              "pair-3-enabled": 2604.151543
+            }
+          },
+          "repository": "yevgmaksimovvv/LootProxyServer-cert",
+          "repository_id": "1503458288",
+          "run_attempt": 1,
+          "run_id": 50531074875,
+          "run_url": "https://github.com/yevgmaksimovvv/LootProxyServer-cert/actions/runs/50531074875/attempts/1",
+          "source": {
+            "ref": "refs/heads/main",
+            "repository": "yevgmaksimovvv/LootProxyServer",
+            "repository_id": "1482597314",
+            "sha": "49441cf78fbed4abf4908c47b7f6111d4f61ecfd"
+          },
+          "workflow_ref": "yevgmaksimovvv/LootProxyServer-cert/.github/workflows/reference.yml@refs/heads/main",
+          "workflow_sha": "c7dfb5e3d57e6cbefc69d81102891bf6a6efb76b"
+        }
+      ]
+    }
+  ],
+  "runner_name": "lps-reference-x64",
+  "schema": 1
 }

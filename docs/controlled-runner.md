@@ -17,7 +17,7 @@ The [first isolation check](https://github.com/yevgmaksimovvv/LootProxyServer/bl
 
 On 2026-12-19, the v3 routing probe (run `50515368657`, attempt 1, job `155868542392`) succeeded on the disposable Ubuntu 24.04 ARM64 guest with four vCPUs and 8 GiB allocated. It reported a native ARM64 Paper JVM, x64 Gradle and Fabric client JVMs under Rosetta, Temurin 25.0.5.1+2 and Gradle 9.7.1. The original dispatch was compatible with the collector. No registered runners remained and the guest was deleted.
 
-The probe checked admission and toolchain identity. Reference collection is in progress. Budget review, the public handoff and private dry run are pending. See [private calibration and replay](calibration.md#private-controller-evidence).
+Two subsequent [reference runs](calibration.md#reference-set-of-19-december-2026) established the budget for this guest profile. Require a separate public handoff and a fresh private dry run for each candidate.
 
 ## Organization workflow prerequisites
 

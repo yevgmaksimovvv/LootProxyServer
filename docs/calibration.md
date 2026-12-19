@@ -1,6 +1,21 @@
 # Controlled performance calibration
 
-The [private v3 probe](controlled-runner.md#verified-probe-and-current-status) verified admission and the mixed-architecture toolchain. Reference collection is in progress. The [controlled budget](performance-certification-budget.json) has no approved references. The public handoff and private dry run are pending.
+The [controlled budget](performance-certification-budget.json) applies only to a non-publishing dry run on the [private v3 route](controlled-runner.md#verified-probe-and-current-status). An organization workflow needs its own references. See [#54](https://github.com/yevgmaksimovvv/LootProxyServer/issues/54) for the review and archive locations. Raw measurements are restricted to the owner.
+
+## Reference set of 19 December 2026
+
+Both protected main revisions passed full CI. The first introduced synchronized explicit requests. The second added a private budget evaluator without changing the paired workload. Each private job ran once, on a fresh four-vCPU guest with 8,112,276 KiB of visible RAM. Both used the same reference controller, toolchain and fixture. The independently built Fabric JARs differed only in generated Architectury identifiers in four platform helper classes and their paths. Verify each pair against its own build manifest. The runs passed operational checks and had no historical calibration of their own.
+
+| Public build | Private run | Single / concurrent A / B (ms) | Maximum reload tick by pair, baseline / enabled (ms) |
+| --- | --- | --- | --- |
+| [fd20fdf](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/50526108309) | 50528058746 | 341 / 691 / 650 | 989 / 1,056 · 583 / 1,254 · 601 / 1,237 |
+| [49441cf](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/50528840211) | 50531074875 | 317 / 437 / 515 | 3,111 / 1,087 · 810 / 1,284 · 877 / 2,604 |
+
+All six enabled reloads exceeded the one-second diagnostic target. Rebuilds took 473–980 ms. A baseline tick also reached 3,111 ms, so the whole pause cannot be attributed to the bridge. Review reload safety separately from the steady-state gate.
+
+The [limit calculation](#reproduce-the-decision) retains all observations, including a 30,428 ms startup and a 505,184 KiB paired post-GC RSS increase. The resulting median delta limits of 25,811 ms for startup and 518,184 KiB for post-GC RSS can miss smaller regressions. These two runs establish a comparison for this machine only.
+
+Earlier schema 1 measurements are excluded. In one failed run the first client completed 601 ms before the second sent its request. Schema 2 requires both render ticks to acknowledge the wave before release. The server queue still determines whether the transfers overlap. Hosted jobs, probes and the candidate under review never supply reference samples.
 
 ## Private controller evidence
 
@@ -98,8 +113,8 @@ Repeat `--reference` for any additional reviewed runs. Independently rebuild the
 
 ## Reproduce the decision
 
-- Match one approved runner and image, CPU model/count and architecture, exact Linux `MemTotal`, Temurin 25 build, Gradle 9.7.1, Paper 26.3 build 272, [pinned upstream and mods](../scripts/runtime-dependencies.json), server JVM flags, prepared client launch and heap. Require identical expanded fixture digest, seed 10, 1,536 extra tables, 20 TPS target, 15-second steady windows and 200 ms RSS sampling. Use budget format 1, paired evidence format 1 and [measurement schema 2](measurement-windows.md).
-- Each run has three counterbalanced pairs in baseline/enabled, enabled/baseline, baseline/enabled order. Keep the client stage outside the common RSS interval. The last enabled trial includes one explicit transfer with one client and an overlapping wave with two. Check phase order, raw ticks and RSS, counts, tails, receipt timing and cleanup. Each explicit transfer must complete on its first attempt in under 30 seconds. Both modes require a median steady p95 below 50 ms. A saturated control blocks operational acceptance.
+- Match one approved runner and image, CPU model/count and architecture, exact Linux `MemTotal`, Temurin 25 build, Gradle 9.7.1, Paper 26.3 build 272, [pinned upstream and mods](../scripts/runtime-dependencies.json), server JVM flags, prepared client launch and heap. Require identical expanded fixture digest, seed 10, 1,536 extra tables, 20 TPS target, 15-second steady windows and 200 ms RSS sampling. Use budget format 1, paired evidence format 2 and [measurement schema 2](measurement-windows.md).
+- Each run has three counterbalanced pairs in baseline/enabled, enabled/baseline, baseline/enabled order. Keep the client stage outside the common RSS interval. The last enabled trial includes one explicit transfer with one client and an overlapping wave with two. Check phase order, raw ticks and RSS, counts, tails, receipt timing and cleanup. Require both render acknowledgements before release and two active queue entries at the same tick end inside the explicit transfer window. Each explicit transfer must complete on its first attempt in under 30 seconds. Both modes require a median steady p95 below 50 ms. A saturated control blocks operational acceptance.
 - Compute separate limits for startup readiness, reload readiness, steady p95 MSPT, negative observed steady TPS, post-GC heap, post-GC RSS and common peak RSS. For each metric, calculate enabled minus baseline within every pair. Let `N` be the largest within-run baseline range across the references, and `D` the largest individual paired delta across them. The baseline range limit is `2 × N`. The median delta limit is `max(0, D) + N`. A zero historical range stays zero.
 - For the candidate, compare the range of its three baselines and the median of its three paired deltas. A range above its limit yields **noisy**, with any excess deltas still reported. Otherwise an excess median delta yields **regression**. With complete comparable data inside both limits the statistical result is **pass**. Missing or invalid inputs block certification. A different machine or fixture remains uncalibrated. Operational acceptance is always required independently.
 - Inspect every reload maximum above 1,000 ms separately, including the control. This diagnostic target has no effect on the statistical limits or the certification decision. Preserve all exceedances in the review record.

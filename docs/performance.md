@@ -75,7 +75,7 @@ replays of the original archived artifacts.
 
 ### Controlled certification and publication
 
-The [approved private route](controlled-runner.md#verified-private-route) passed its v3 admission probe. Reference collection is in progress. Budget approval, the public handoff and private dry run are pending. Follow [private calibration and replay](calibration.md#private-controller-evidence). The private route has no publication capability.
+The [approved private route](controlled-runner.md#verified-private-route) uses a [reviewed pair of references](calibration.md#reference-set-of-19-december-2026) for the v3 guest. Each dry run needs a fresh public handoff for a different candidate. Follow [private calibration and replay](calibration.md#private-controller-evidence). The private route has no publication capability.
 
 The [controlled certification workflow](../.github/workflows/performance-certification.yml) supports an explicitly nonpublishing public handoff with `private_preflight: true` and `publish: false`. On the separate organization route, dispatch on protected main with its exact current commit SHA. The default `publish: false` performs a dry run. This route remains inactive pending approval of the [organization runner](controlled-runner.md#organization-workflow-prerequisites) and a reviewed organization budget.
 

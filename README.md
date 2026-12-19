@@ -1,12 +1,15 @@
 # LootProxyServer
 
 [![Build & integration](https://github.com/yevgmaksimovvv/LootProxyServer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yevgmaksimovvv/LootProxyServer/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/yevgmaksimovvv/LootProxyServer?include_prereleases)](https://github.com/yevgmaksimovvv/LootProxyServer/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Independent [Advanced Loot Info](https://github.com/yanny7/AdvancedLootInfo) server support for Paper. The bridge reads the active Minecraft loot registry, including datapack overrides, and sends ALI's original loot tree to Fabric clients. The upstream mod provides the JEI interface, probability calculations, conditions and tooltips.
 
+**[Download v0.2.0-rc.2 for testing](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.2.0-rc.2)** with its [SHA256SUMS](https://github.com/yevgmaksimovvv/LootProxyServer/releases/download/v0.2.0-rc.2/SHA256SUMS). Use all four JARs from that tag. [v0.1.0](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.1.0) is the incompatible legacy line with a separate server plugin and client mod.
+
 ## Compatibility
+
+Paper 26.3 is the supported target. The published rc.2 kit was smoke-tested on Paper 26.3 build 272 with Java 25.
 
 | Component | Version |
 | --- | --- |
@@ -19,29 +22,13 @@ Independent [Advanced Loot Info](https://github.com/yanny7/AdvancedLootInfo) ser
 | JEI | 31.24.0.132 |
 | MezzConfig | 0.7.1 |
 
-Tested alongside [JReiProxyServer 26.3.1](https://github.com/VanillaChan6571/JReiServerProxy).
+The rc.2 smoke test also used [JReiProxyServer 26.3.1](https://github.com/VanillaChan6571/JReiServerProxy), an optional recipe proxy.
 
 ## Installation
 
-Download the matching release or [CI artifact](https://github.com/yevgmaksimovvv/LootProxyServer/actions/workflows/ci.yml).
+Follow the [rc.2 installation, verification and rollback guide](docs/install.md). On Paper, install Native in `plugins/` and Access in `lib/`. Add Access as a Java agent before `-jar` and fully restart the server.
 
-**Paper server**
-
-1. Stop the server. Remove the old LootProxyServer plugin if upgrading from 0.1.0.
-2. Place `LootProxyNative-0.2.0-rc.2.jar` in `plugins/` and `LootProxyAccess-0.2.0-rc.2.jar` in `lib/` (not in `plugins/`).
-3. Add the Java agent to the server's JVM arguments, before `-jar`:
-
-```sh
-java -javaagent:lib/LootProxyAccess-0.2.0-rc.2.jar -jar paper.jar nogui
-```
-
-Keep existing JVM memory arguments. The agent and plugin must come from the same build.
-
-**Fabric client**
-
-Install the matching `AdvancedLootInfo-fabric-26.3-2.7.0.jar` and `AdvancedCoreInfo-fabric-26.3-1.7.0.jar`, [Fabric API](https://modrinth.com/mod/fabric-api), [JEI](https://modrinth.com/mod/jei) and its dependencies in `mods/`. Remove LootProxyClient 0.1.0 if installed.
-
-Join the server and use ALI's normal JEI categories. No commands or operator privileges are required. Reconnect after reloading datapacks.
+On Fabric, use the bundled `AdvancedLootInfo-fabric-26.3-2.7.0.jar` and `AdvancedCoreInfo-fabric-26.3-1.7.0.jar` together with the dependencies in the compatibility table. The same-name ACI 1.7.0 from Modrinth uses a different tooltip format.
 
 ## Scope
 
@@ -49,7 +36,7 @@ Join the server and use ALI's normal JEI categories. No commands or operator pri
 - Block, entity, gameplay and trade categories use the upstream ALI engine and client.
 - Arbitrary plugin event-driven loot changes, command rewards and loader-specific integrations are not discovered automatically.
 - The server exposes loot information to compatible connected clients. Do not deploy where loot rules must remain secret.
-- Paper 26.3 is the supported target. Folia and other Minecraft versions are untested. The Java agent requires a full server restart.
+- Folia and other Minecraft versions are untested. See the [rc.2 limitations](docs/install.md#rc2-limitations) for known gaps in loot and tooltip coverage.
 
 ## Development
 
@@ -98,7 +85,7 @@ python3 scripts/smoke.py
 
 The harness launches the [pinned Paper 26.3 build 272](scripts/runtime-dependencies.json) with Java 25 and starts a Fabric client with the original ALI/ACI mods. It checks representative vanilla and datapack loot and villager trades through the original JEI index, including weighted and nested drops, quantities and stale entries. See the [integration coverage matrix](docs/integration-coverage.md) for the exact cases and limitations.
 
-See [protocol](docs/protocol.md), [changelog](CHANGELOG.md), [CI design](docs/ci.md) and [CI workflow](.github/workflows/ci.yml). The 0.1.0 implementation remains available at [v0.1.0](https://github.com/yevgmaksimovvv/LootProxyServer/tree/v0.1.0).
+See the [protocol](docs/protocol.md), [changelog](CHANGELOG.md), [CI workflow and evidence](docs/ci.md), [performance methodology](docs/performance.md#method) and [integration coverage](docs/integration-coverage.md).
 
 ## License
 

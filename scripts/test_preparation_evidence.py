@@ -13,15 +13,20 @@ from performance_diagnostics import Diagnostics
 
 
 class PreparationEvidenceTests(unittest.TestCase):
-    def failed(self, reason, expected_attempts=1):
+    def failed(self, reason, expected_attempts=1, *, info=False, timeout=False):
         output = "Could not resolve X. Could not GET 'https://maven.fabricmc.net/private?token=hidden'. " + reason
+        if info:
+            output = ("Could not resolve X. Failed to get resource: GET. [HTTP " + reason +
+                      " Service Unavailable: https://maven.fabricmc.net/private?token=hidden]")
         output += "\n::warning::sensitive\n" + "." * 20000 + "\nBUILD FAILED in 1s\n"
         failure = subprocess.CompletedProcess([], 1, output)
+        failure_type = subprocess.TimeoutExpired if timeout else subprocess.CalledProcessError
+        effect = subprocess.TimeoutExpired(["gradle"], 240, output=output.encode()) if timeout else None
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             console = StringIO()
-            with (redirect_stdout(console), patch("client_runtime.subprocess.run", return_value=failure) as run,
-                  patch("client_runtime.time.sleep"), self.assertRaises(subprocess.CalledProcessError)):
+            with (redirect_stdout(console), patch("client_runtime.subprocess.run", return_value=failure, side_effect=effect) as run,
+                  patch("client_runtime.time.sleep"), self.assertRaises(failure_type)):
                 prepare_client(folder, benchmark=True)
             self.assertEqual(run.call_count, expected_attempts)
             log = folder / "client.log"
@@ -48,3 +53,11 @@ class PreparationEvidenceTests(unittest.TestCase):
                 self.assertIn("gradle-failure-" + marker, stages)
                 self.assertIn("gradle-attempt-" + str(attempts), stages)
                 self.assertIn("gradle-repository-fabric", stages)
+
+    def test_info_responses_and_subprocess_timeouts_survive_a_long_log(self):
+        for response in ("503", "HTTP/1.1 503"):
+            with self.subTest(response=response):
+                stages = self.failed(response, 3, info=True)
+                self.assertIn("gradle-failure-http-503", stages)
+                self.assertIn("gradle-repository-fabric", stages)
+        self.assertIn("gradle-preparation-timeout", self.failed("Busy", timeout=True))

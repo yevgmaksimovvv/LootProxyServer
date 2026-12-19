@@ -73,7 +73,7 @@ MARKERS = {
     "client-disconnected": r"SMOKE: disconnected after assertions",
     "client-early-disconnect": r"SMOKE: disconnected before assertions passed",
     "fixture-failure": r"SMOKE FIXTURE FAILURE",
-    "gradle-preparation-timeout": r"CLIENT PREPARE \S+ attempt=[1-3]/3 timed out",
+    "gradle-preparation-timeout": r"CLIENT PREPARE \S+ attempt=[1-3]/3 timed out|^PREPARE MARKER gradle-preparation-timeout$",
     "client-prepare": r"CLIENT PREPARE \S+ attempt=[1-3]/3",
     "client-prepare-ok": r"CLIENT PREPARE OK seconds=[\d.]+",
     "gradle-build-failed": r"BUILD FAILED in \d+",

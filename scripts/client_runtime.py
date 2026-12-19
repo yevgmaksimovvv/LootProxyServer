@@ -28,7 +28,7 @@ FAILURE_PATTERNS = {
     "dns": re.compile(r"UnknownHostException|Name or service not known", re.I),
     "tls": re.compile(r"SSLHandshakeException|PKIX path building failed", re.I),
     "timeout": re.compile(r"SocketTimeoutException|(?:read|connect(?:ion)?) timed out", re.I),
-    **{f"http-{code}": re.compile(rf"Received status code {code} from server|HTTP/\S+ {code}\b", re.I)
+    **{f"http-{code}": re.compile(rf"Received status code {code} from server|\[HTTP (?:HTTP/\S+ )?{code}\b", re.I)
        for code in (401, 403, 404, 408, 429, 500, 502, 503, 504)},
 }
 
@@ -41,7 +41,8 @@ def report_preparation_failure(output, attempt):
     for label in matches or ["other"]:
         print(f"PREPARE MARKER gradle-failure-{label}", flush=True)
     for host, label in REPOSITORIES.items():
-        if re.search(r"Could not (?:GET|HEAD) 'https://" + re.escape(host) + "/", output, re.I):
+        if re.search(r"(?:Could not (?:GET|HEAD) '|Failed to get resource: (?:GET|HEAD)\. "
+                     r"\[HTTP [^\]\r\n]*?: )https://" + re.escape(host) + "/", output, re.I):
             print(f"PREPARE MARKER gradle-repository-{label}", flush=True)
 
 
@@ -72,6 +73,7 @@ def prepare_client(project, username=None, no_daemon=False, benchmark=False):
                 captured = captured.decode(errors="replace")
             print(f"CLIENT PREPARE {project.name} attempt={attempt+1}/3 timed out\n{captured}", flush=True)
             report_preparation_failure(captured, attempt + 1)
+            print("PREPARE MARKER gradle-preparation-timeout", flush=True)
             raise
         print(f"CLIENT PREPARE {project.name} attempt={attempt+1}/3 returncode={result.returncode}\n{result.stdout}", flush=True)
         if result.returncode == 0:

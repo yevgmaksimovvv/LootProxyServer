@@ -55,10 +55,20 @@ The mandatory benchmark validates complete evidence and hard operational limits.
 
 References: [setup-gradle cache keys](https://github.com/gradle/actions/blob/8da46b539cd8fe6ab27ca75128919a18d757604c/docs/setup-gradle.md#cache-keys), [GitHub cache scope](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), [workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 
-If a hosted runner shuts down before the upload step, check the last
-`PHASE START`, `WAVE WAIT` and `PERF RESOURCES` lines. The latter reports
-the number of running groups, groups with observations, their last summed
-RSS (KiB) and CPU ticks, and Linux MemAvailable and SwapFree (KiB) when
-present. Samples may be stale and shared pages can be counted more than
-once. A shutdown signal alone cannot identify the cause. Missing evidence
-still fails the gate.
+### Investigating a missing capacity result
+
+If the runner stops before upload, look for the last surviving `PHASE START`,
+`WAVE WAIT` and `PERF RESOURCES` lines. Each heartbeat counts running and
+observed process groups. It sums RSS (KiB), CPU ticks and threads over
+the groups observed in that sample. Shared pages can be counted more than
+once. The client stage counts and latest server tick and queue depth reflect
+log progress and can lag behind execution.
+
+On Linux, compare `MemAvailable` and `SwapFree` (KiB) with
+[memory pressure](https://docs.kernel.org/accounting/psi.html) over the
+last ten seconds and the cumulative stall time in microseconds. Compare
+changes in the host-wide `oom_kill`, `pswpin` and `pswpout` counters between
+samples. The swap counters count pages. A missing or null value means
+there was no observation. A shutdown or a host counter alone cannot
+identify a failed process. Losing the runner can also lose the job log.
+Missing evidence still fails the gate.

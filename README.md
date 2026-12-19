@@ -82,10 +82,11 @@ After the build above, build the isolated server fixture:
 gradle -p native smokeFixtureJar --dependency-verification strict
 ```
 
-Use a disposable checkout. The harness creates or resets its owned `integration/server/run/` and `integration/client/run/` directories and automatically writes `eula.txt` with `eula=true` for the test server. Run it only if you accept the [Minecraft EULA](https://www.minecraft.net/en-us/eula). It starts an offline-mode Paper server bound to `127.0.0.1:25577`. Do not copy fixture settings to production servers.
+Use a disposable checkout. The harness creates or resets its owned `run/` and `jrei-control/` directories under both `integration/server/` and `integration/client/` and automatically writes `eula.txt` with `eula=true` for the test server. Run it only if you accept the [Minecraft EULA](https://www.minecraft.net/en-us/eula). It starts an offline-mode Paper server bound to `127.0.0.1:25577`. Do not copy fixture settings to production servers.
 
 ```sh
-python3 scripts/smoke.py
+LOOTPROXY_SMOKE_PROFILE=minimal python3 scripts/smoke.py
+LOOTPROXY_SMOKE_PROFILE=jrei python3 scripts/smoke.py
 ```
 
 The harness launches the [pinned Paper 26.3 build 272](scripts/runtime-dependencies.json) with Java 25 and starts a Fabric client with the original ALI/ACI mods. It checks representative vanilla and datapack loot and villager trades through the original JEI index, including weighted and nested drops, quantities and stale entries. See the [integration coverage matrix](docs/integration-coverage.md) for the exact cases and limitations.

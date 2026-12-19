@@ -202,6 +202,18 @@ def main():
         client_phase("supplement-removed")
         disconnect("supplement-removed")
 
+        # Change the active supplement twice in succession without a client
+        # between reloads. Require the exact final stream and another fresh JEI index.
+        server_command("remember-frames", ["SMOKE FIXTURE: remembered frames"])
+        shutil.copy2(root / "integration/fixtures/wither-override.json", wither)
+        server_command("reload", [ready_snapshot(5, overrides=1)])
+        server_command("changed-frames", ["SMOKE FIXTURE: different frames"])
+        wither.unlink()
+        server_command("reload", [ready_snapshot(6)])
+        server_command("compare-frames", ["SMOKE FIXTURE: identical frames"])
+        client_phase("burst-removed")
+        disconnect("burst-removed")
+
 
     scenario = os.environ.get("LOOTPROXY_SMOKE_SCENARIO", "all")
     if scenario not in {"all", "happy-path", "failure-recovery"}:
@@ -272,7 +284,7 @@ def main():
                 client_phase("initial")
                 disconnect("initial")
                 reload_zombie_emerald()
-            failed_generation = 5 if scenario == "all" else 3
+            failed_generation = 7 if scenario == "all" else 3
             server_command("fail", [rf"Native ALI snapshot unavailable state=unavailable generation={failed_generation}\b"
                                     r".*bytes=0\b.*activeTransfers=0 retries=0\b",
                                     r"SMOKE FIXTURE: failed rebuild discarded snapshot and pending transfer"])

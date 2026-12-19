@@ -4,8 +4,13 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BiPredicate;
@@ -16,6 +21,7 @@ public final class SmokeFixture extends JavaPlugin {
     private static final String FAILED = "lootproxy.ali.access.failed";
 
     private PerformanceProbe performance;
+    private String rememberedFrames;
 
     @Override public void onEnable() {
         if (Boolean.getBoolean("lootproxy.benchmark")) {
@@ -49,6 +55,7 @@ public final class SmokeFixture extends JavaPlugin {
                     getLogger().info("SMOKE FIXTURE: kicked client");
                 }
                 case "reload" -> reloadResources();
+                case "remember-frames", "changed-frames", "compare-frames" -> checkFrames(command);
                 case "fail" -> failRebuild();
                 case "recover" -> {
                     System.clearProperty(FAILED);
@@ -64,6 +71,34 @@ public final class SmokeFixture extends JavaPlugin {
     private void reloadResources() {
         if (!getServer().dispatchCommand(getServer().getConsoleSender(), "minecraft:reload"))
             throw new IllegalStateException("Resource reload command not dispatched");
+    }
+
+    private void checkFrames(String command) throws ReflectiveOperationException, NoSuchAlgorithmException {
+        var plugin = getServer().getPluginManager().getPlugin("LootProxyNative");
+        if (plugin == null) throw new IllegalStateException("Missing bridge");
+        var frames = (List<?>) field(plugin, "snapshot").get(plugin);
+        if (frames.size() < 3) throw new IllegalStateException("Incomplete snapshot");
+        var digest = MessageDigest.getInstance("SHA-256");
+        for (var frame : frames) {
+            var channel = (String) method(frame, "channel").invoke(frame);
+            var bytes = (byte[]) method(frame, "bytes").invoke(frame);
+            digest.update(channel.getBytes(StandardCharsets.UTF_8));
+            digest.update((byte) 0);
+            digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
+            digest.update(bytes);
+        }
+        var actual = HexFormat.of().formatHex(digest.digest());
+        String result;
+        if ("remember-frames".equals(command)) {
+            rememberedFrames = actual;
+            result = "remembered";
+        } else {
+            boolean same = "compare-frames".equals(command);
+            if (rememberedFrames == null || actual.equals(rememberedFrames) != same)
+                throw new IllegalStateException("Unexpected frame equality for " + command + " sha256=" + actual);
+            result = same ? "identical" : "different";
+        }
+        getLogger().info("SMOKE FIXTURE: " + result + " frames count=" + frames.size() + " sha256=" + actual);
     }
 
     private void failRebuild() throws ReflectiveOperationException {

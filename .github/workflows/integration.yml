@@ -133,5 +133,6 @@ jobs:
             fabric-smoke.log
             integration/server/run/logs/latest.log
             integration/client/run/logs/latest.log
+            integration/client/run/screenshots/lootproxy-zombie.png
             integration/client/run/crash-reports/
           if-no-files-found: warn

@@ -48,5 +48,19 @@ class SmokeStartupTests(unittest.TestCase):
                 smoke.prepare_with_paper_startup(process, Path("paper.log"), Path("client"))
 
 
+class PreviewTests(unittest.TestCase):
+    def test_only_completed_jei_capture_is_accepted(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            with self.assertRaises(RuntimeError):
+                smoke.require_jei_preview(game)
+            image = game / "screenshots" / "lootproxy-zombie.png"
+            image.parent.mkdir()
+            image.write_bytes(b"not an image")
+            with self.assertRaises(RuntimeError):
+                smoke.require_jei_preview(game)
+
+
 if __name__ == "__main__":
     unittest.main()

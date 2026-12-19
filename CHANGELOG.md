@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Infrastructure
+
+- Validate the proposed merge and main push in CI, with real Paper, Fabric and JEI integration and an operational performance matrix.
+- Separate hosted performance diagnostics from controlled release certification.
+- Capture bounded, sanitized diagnostics when a performance scenario stalls.
+- Check release intent before building for publication and require an explicit stable publication mode.
+- Document the rc.2 download, verification, installation and rollback path.
+
+### Gameplay
+
+- This update documents and verifies the existing ALI behavior. The published rc.2 kit is unchanged.
+
 ## 0.2.0-rc.2
 
 - Restart a pending ALI transfer when the client retries after the request interval.

@@ -11,6 +11,10 @@ Players can look up drops from the connected server in JEI, including chance and
 
 [Report a bug or request a feature](https://github.com/yevgmaksimovvv/LootProxyServer/issues/new/choose) · [Contribute](CONTRIBUTING.md) · [Report a vulnerability privately](SECURITY.md)
 
+![JEI Entity Drops for a zombie with a nether star and a nested diamond drop](docs/images/jei-zombie.png)
+
+[In-game capture](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/50510366240/job/155853986692) from a development build on Paper 26.3 build 272 with Fabric ALI 2.7.0, ACI 1.7.0 and JEI 31.24.0.132. The [test datapack](scripts/integration_fixture.py) gives this zombie a 25% chance of dropping a nether star and a guaranteed diamond. These custom drops come from the server.
+
 ## Compatibility
 
 Paper 26.3 is the supported target. The published rc.2 kit was smoke-tested on Paper 26.3 build 272 with Java 25.

@@ -27,7 +27,8 @@ from concurrency_evaluator import evaluate_concurrency
 from performance_evidence import PhaseEvidence, directory_bytes
 from performance_measurements import (MEASUREMENT_SCHEMA, NS_PER_SECOND, POST_GC_SECONDS,
                                       RELOAD_SETTLE_SECONDS, RSS_PADDING_MS, STEADY_WARMUP_SECONDS,
-                                      TRANSFER_LEAD_MS, memory_metrics, paired_metric, read_rss, read_ticks,
+                                      TRANSFER_ARM_SECONDS, TRANSFER_LEAD_MS, memory_metrics, paired_metric,
+                                      read_rss, read_ticks,
                                       reload_check, reload_metrics, transfer_cooldown_deadline,
                                       validate_paired_delays, validate_request_spacing,
                                       validate_transfer_schedule, window)
@@ -346,9 +347,10 @@ def schedule_transfers(clients, waits, record, deadline):
     # Keep both clients in the callback that acknowledged this particular wave.
     if len(set(paths)) != 2 or len(paths) != 2 or len(waits) != 2:
         raise ValueError("Expected two independent clients for paired overlap")
+    arm_start = time.monotonic_ns()
+    arm_deadline = min(deadline, arm_start / NS_PER_SECOND + TRANSFER_ARM_SECONDS)
     token = record["arm_token"] = now()
     armed = record["armed_ms"] = {}
-    arm_deadline = min(deadline, time.monotonic() + 15)
     for path in paths:
         signal_file(path, f"arm {token}")
 
@@ -356,12 +358,17 @@ def schedule_transfers(clients, waits, record, deadline):
         armed[name] = int(match[1])
 
     try:
-        wait_wave(waits, rf"PERF ARMED {token} (\d+)\b", 15,
+        wait_wave(waits, rf"PERF ARMED {token} (\d+)\b", TRANSFER_ARM_SECONDS,
                   on_complete=acknowledge, deadline=arm_deadline)
     except WaveFailure as error:
         record["unfinished"] = unfinished_states(error)
         raise
+    if any(process.poll() is not None for process, _, _ in clients):
+        raise RuntimeError("Client exited before paired release")
     release = now()
+    elapsed = record["arm_elapsed_ns"] = time.monotonic_ns() - arm_start
+    if elapsed >= TRANSFER_ARM_SECONDS * NS_PER_SECOND or time.monotonic() >= arm_deadline:
+        raise RuntimeError("Missed the paired arming deadline")
     if (set(armed) != {project.name for _, _, project in clients}
             or any(not token <= stamp <= release for stamp in armed.values())):
         raise RuntimeError("Missing or stale render tick acknowledgement")

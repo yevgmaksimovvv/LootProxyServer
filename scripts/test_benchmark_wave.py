@@ -74,6 +74,40 @@ class WaveTests(unittest.TestCase):
             for _, _, project in clients:
                 self.assertEqual((project / "run/performance-request.txt").read_text(), "arm 10000")
 
+    def test_client_exit_after_arming_blocks_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clients = []
+            waits = []
+            for name in ("perf-PerfAlpha", "perf-PerfBeta"):
+                project = Path(directory) / name
+                (project / "run").mkdir(parents=True)
+                log = project / "client.log"
+                log.write_text("PERF ARMED 10000 10000\n")
+                proc = Alive()
+                clients.append((proc, log, project))
+                waits.append((name, proc, log, 0))
+            clients[0][0].returncode = 1
+            with patch.object(performance, "now", return_value=10000), self.assertRaisesRegex(RuntimeError, "exited"):
+                performance.schedule_transfers(clients, waits, {"wave": "overlap"}, performance.time.monotonic() + 110)
+            for _, _, project in clients:
+                self.assertEqual((project / "run/performance-request.txt").read_text(), "arm 10000")
+
+    def test_arming_timeout_cannot_be_extended_by_delayed_release(self):
+        projects = [Path("perf-PerfAlpha"), Path("perf-PerfBeta")]
+        clients = [(Alive(), None, path) for path in projects]
+        waits = [(path.name, process, log, 0) for process, log, path in clients]
+        def stalled(waits, pattern, seconds, *, on_complete, deadline):
+            for name, *_ in waits:
+                on_complete(name, (None, "10001"), "")
+
+        with patch.object(performance, "signal_file") as send, \
+                patch.object(performance, "wait_wave", side_effect=stalled), \
+                patch.object(performance, "now", return_value=10001), \
+                patch.object(performance.time, "monotonic_ns", side_effect=[10_000_000_000, 25_000_000_000]), \
+                self.assertRaisesRegex(RuntimeError, "arming deadline"):
+            performance.schedule_transfers(clients, waits, {"wave": "overlap"}, 120)
+        self.assertEqual(send.call_count, 2)
+
     def test_other_waves_keep_the_numeric_request(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)

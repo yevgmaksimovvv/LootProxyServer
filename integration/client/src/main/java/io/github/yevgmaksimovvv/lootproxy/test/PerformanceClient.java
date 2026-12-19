@@ -10,7 +10,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import org.slf4j.LoggerFactory;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HashMap;
@@ -80,9 +79,11 @@ final class PerformanceClient {
     void tick(Minecraft client) {
         try {
             if (pending == null) {
-                if (!Files.exists(REQUEST)) return;
-                if (System.currentTimeMillis() < Long.parseLong(Files.readString(REQUEST).strip())) return;
-                Files.delete(REQUEST);
+                if (!RequestSignal.consume(REQUEST, 20_000, token -> {
+                    if (!AbstractClient.INSTANCE.canRequestData())
+                        throw new IllegalStateException("ALI unavailable before paired request");
+                    LOG.info("PERF ARMED {} {}", token, System.currentTimeMillis());
+                })) return;
                 attempts = 0;
                 request();
             } else if (pending.isDone()) {

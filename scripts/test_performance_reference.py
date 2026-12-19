@@ -149,7 +149,7 @@ class ReferenceTests(unittest.TestCase):
                    "runner_environment": "github-hosted", "runner_name": "wrong", "runner_image": "wrong",
                    "java": "Temurin-25.1+3", "gradle": "Gradle 9.7.2", "fixture_sha256": "a" * 64,
                    "seed": 12, "paper_build": 271, "upstream": "e" * 40, "trials": 2, "extra_tables": 2,
-                   "steady_seconds": 13, "measurement_schema": 1, "paired_evidence_schema": 2,
+                   "steady_seconds": 13, "measurement_schema": 1, "paired_evidence_schema": 1,
                    "java_flags": ["-Xmx9g"], "client_heap": "2g/4g", "tick_target": 19,
                    "rss_sample_seconds": 0.1, "jei": "other", "run_id": "101"}
         for field, value in changes.items():

@@ -111,7 +111,7 @@ class ReleaseGateTests(unittest.TestCase):
                         "integration-failure-recovery", "operational", "certification")
         self.assertIn("needs: [" + ", ".join(dependencies) + "]", job)
 
-        def eligible(event, ref, results, cancelled, publish="true"):
+        def eligible(event, ref, results, cancelled, publish="true", private_preflight=False):
             context = {"github.event_name": event, "github.ref": ref,
                        "github.event.inputs.publish": publish,
                        **{f"needs.{key}.result": value for key, value in results.items()}}
@@ -121,6 +121,9 @@ class ReleaseGateTests(unittest.TestCase):
             for term in terms:
                 if term == "!cancelled()":
                     if cancelled:
+                        return False
+                elif term == "!inputs.private_preflight":
+                    if private_preflight:
                         return False
                 else:
                     equality = re.fullmatch(r"([\w.-]+) == '([^']+)'", term)
@@ -136,6 +139,7 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertFalse(eligible("workflow_dispatch", "refs/heads/other", good, False))
         self.assertFalse(eligible("workflow_dispatch", "refs/heads/main", good, True))
         self.assertFalse(eligible("workflow_dispatch", "refs/heads/main", good, False, "false"))
+        self.assertFalse(eligible("workflow_dispatch", "refs/heads/main", good, False, private_preflight=True))
         for dependency in good:
             for status in ("failure", "cancelled", "skipped"):
                 with self.subTest(dependency=dependency, status=status):

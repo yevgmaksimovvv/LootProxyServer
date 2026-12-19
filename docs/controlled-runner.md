@@ -1,30 +1,23 @@
 # Controlled runner admission
 
-The public repository belongs to a personal account. GitHub provides [restricted runner groups](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) for organizations and enterprises. The owner approved a **separate private controller and disposable VM** for [#43](https://github.com/yevgmaksimovvv/LootProxyServer/issues/43). Only the identity probe has completed. The [controlled budget](performance-certification-budget.json) is empty. Certification remains blocked.
+The public repository belongs to a personal account. GitHub provides [restricted runner groups](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) for organizations and enterprises. The owner approved a separate private controller and disposable VM for [#43](https://github.com/yevgmaksimovvv/LootProxyServer/issues/43). The private route supports reference collection and a dry run. The separate organization route is inactive and is the only publication path.
 
 ## Verified private route
 
-The public repository has no access to the private runner. Ordinary pushes, pull requests and fork jobs stay on hosted runners. A runner label alone cannot enforce this separation.
+The public repository has no access to the private runner. Public pushes, pull requests and fork jobs use hosted runners. Enforce isolation with private repository access and a repository-scoped [just-in-time runner](https://docs.github.com/en/actions/reference/security/secure-use#using-just-in-time-runners).
 
-1. Check that the private controller (repository ID `1503458288`) has exactly the owner as collaborator and only the reviewed workflow inventory. Review its main commit independently. Stop on any change to ownership, visibility, SHA, allowed workflow paths or pending jobs. No guest receives an operator credential.
-2. Allow only an owner-initiated first-attempt manual dispatch of `.github/workflows/probe.yml@refs/heads/main`. Specify the full reviewed SHA on protected public main (repository ID `1482597314`). Confirm the exact controller revision and the single queued job before generating a [just-in-time runner configuration](https://docs.github.com/en/actions/reference/security/secure-use#using-just-in-time-runners) scoped to the private repository.
-3. Start with a new guest, no shared caches or host directories, no SSH agent and an empty workspace. Check the worker's groups, capabilities, mounts and full sudo policy as administrator. Block access to the host and local network. Supply the reviewed public and controller SHAs and image identity independently. Grant no token permissions to the probe. It reads public repository and branch metadata, checks the guest and tools, and produces only a log receipt. It cannot issue a certificate, publish or run project code.
-4. Verify the run and job identities, the logged receipt, completion and automatic removal from the runner list. Destroy the guest. Never repurpose the workspace. A different image or additional workflow requires its own admission review and probe.
+1. Verify sole controller ownership, private visibility, reviewed controller main SHA and the exact workflow inventory. Admit a single owner-initiated `workflow_dispatch` on controller main, attempt 1. Pin the controller commit, current protected public main commit and guest image independently.
+2. Check the single queued job's workflow, ref, run and attempt. Match the complete requested label set to the intended workflow. For the v3 probe and reference collection, `reference.yml` requires `self-hosted`, `Linux`, `ARM64` and `lps-cert-reference`. The reviewed `dry-run.yml` uses the same standard labels and `lps-cert-dry-run`. Verify the labels on the JIT registration and the assigned job. Labels select the worker within the private repository.
+3. Recreate the approved guest for each job. Verify the service account, full sudo policy, capabilities, mount namespace and network isolation as administrator. Use an empty runner workspace and no shared caches, host directories, forwarded SSH agent or operator credentials. Permit only the approved system Rosetta mount on the mixed-architecture image. Stage verified inputs outside the runner workspace. Allow the HTTPS required by the workflow and block guest access to the host and LAN.
+4. Match the job and receipt to the reviewed public and controller SHAs, run and attempt, assigned runner, approved image and toolchain. Verify completion and automatic removal from the runner list. Preserve the checked receipts privately and destroy the guest after evidence retrieval.
 
-### Observed on 2026-12-19
+### Verified probe and current status
 
-| Field | Verified value |
-|---|---|
-| Public protected main | [5103f001ebe2e6eaeb708571d796c90c31ab9bc8](https://github.com/yevgmaksimovvv/LootProxyServer/commit/5103f001ebe2e6eaeb708571d796c90c31ab9bc8) |
-| Private controller main | `976879ed4c497d8958793536b4e83502b35cf3ce` |
-| Probe workflow SHA-256 | `a560ac5691ed4b1bffee817f80f56c6d8ace8eee9fab5219742f98caf6acb654` |
-| Private run / attempt / job | `50512312815` / 1 / `155859128078`, success |
-| Runner / image | `lps-cert-01` / `lps-noble-arm64-988fa609-v1` |
-| Guest | Ubuntu 24.04 aarch64, 4 virtual CPUs, 8 GiB allocated, 8,112,276 KiB visible |
-| Tools | Temurin 25.0.5.1+2, Gradle 9.7.1, Actions runner 2.339.1 |
-| Cleanup | Zero registered runners after the job. Guest deleted. |
+The [first isolation check](https://github.com/yevgmaksimovvv/LootProxyServer/blob/a08d05e78fb25120155a8a6bd465f815316615d8/docs/controlled-runner.md#observed-on-2026-12-19) used the original ARM64 image. It verified the private route only. Require a new admission review for changes to workflows or guest configuration, and probe the image before measurements.
 
-Twelve private policy tests checked the actual guard and rejection paths, including untrusted events, wrong refs, altered SHAs, worker and image mismatch, dirty workspaces, mounts and privileges. The run log is available only to the owner. This ARM64 probe did not exercise the pinned x86-64 game libraries. It supplies no measurements for [calibration](calibration.md).
+On 2026-12-19, the v3 routing probe (run `50515368657`, attempt 1, job `155868542392`) succeeded on the disposable Ubuntu 24.04 ARM64 guest with four vCPUs and 8 GiB allocated. It reported a native ARM64 Paper JVM, x64 Gradle and Fabric client JVMs under Rosetta, Temurin 25.0.5.1+2 and Gradle 9.7.1. The original dispatch was compatible with the collector. No registered runners remained and the guest was deleted.
+
+Two subsequent [reference runs](calibration.md#reference-set-of-19-december-2026) established the budget for this guest profile. Require a separate public handoff and a fresh private dry run for each candidate.
 
 ## Organization workflow prerequisites
 

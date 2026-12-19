@@ -75,29 +75,11 @@ replays of the original archived artifacts.
 
 ### Controlled certification and publication
 
-The [Controlled performance certification workflow](../.github/workflows/performance-certification.yml)
-is manual-only. Dispatch on the protected main ref with its full current
-commit SHA. The default `publish: false` performs certification without
-publishing. With `publish: true`, the workflow checks the version, tag and
-current main SHA before building. The default `publication_mode: prerelease`
-publishes a prerelease. Choose `stable` explicitly to publish a stable
-version and mark it Latest.
-The workflow builds once, verifies artifacts, requires the real integration
-jobs and the hosted operational matrix, then runs the same paired workload
-strictly on the approved controlled runner. Only calibrated statistical PASS
-with operational PASS permits a certificate. Publication consumes the same
-run's build artifact and certificate, revalidates the raw paired evidence
-and checks candidate, runner, run ID and SHA-256 digests of the build manifest,
-controlled budget and evidence. No rebuild or cross-run artifact substitution
-occurs at publication.
+The [approved private route](controlled-runner.md#verified-private-route) uses a [reviewed pair of references](calibration.md#reference-set-of-19-december-2026) for the v3 guest. Each dry run needs a fresh public handoff for a different candidate. Follow [private calibration and replay](calibration.md#private-controller-evidence). The private route has no publication capability.
 
-Certification is currently unavailable. The separate
-[controlled budget](performance-certification-budget.json) is deliberately
-empty; preflight fails before requesting a self-hosted runner. Hosted
-reference profiles are not controlled reference profiles. No automatic
-release is published by ordinary CI.
+The [controlled certification workflow](../.github/workflows/performance-certification.yml) supports an explicitly nonpublishing public handoff with `private_preflight: true` and `publish: false`. On the separate organization route, dispatch on protected main with its exact current commit SHA. The default `publish: false` performs a dry run. This route remains inactive pending approval of the [organization runner](controlled-runner.md#organization-workflow-prerequisites) and a reviewed organization budget.
 
-The [private routing probe](controlled-runner.md#verified-private-route) reached a disposable worker. It provides no budget or certificate. The workflows below require a separately authorized organization group and remain inactive.
+Only the organization route can publish. An authorized `publish: true` run checks the version, tag and current main SHA before building. It requires the complete hosted operational matrix, all integration checks and a fresh calibrated statistical PASS on the approved controlled runner. Publication verifies that run's certificate and paired evidence against its exact build manifest and budget. The default publication mode is `prerelease`. Choose `stable` explicitly to publish a stable release and mark it Latest.
 
 Complete these steps before a controlled run on that route.
 

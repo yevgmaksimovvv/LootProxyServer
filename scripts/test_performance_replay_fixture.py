@@ -29,7 +29,7 @@ def startup_wait(journal, actor, start, enabled):
     wait(journal, actor, start, r"PERF STARTUP (\d+) ([^\n]+)")
     wait(journal, actor, start + 10, r"Done \(")
     if enabled:
-        snapshot_wait(journal, actor, start + 20)
+        snapshot_wait(journal, actor, start + 40)
 
 
 def completed_clients(names, start):

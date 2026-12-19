@@ -97,17 +97,35 @@ def within(phase, start, end):
         raise ValueError(f"Measurement outside paired phase: {phase['phase']}")
 
 
-def wait_ready(phases, actor, enabled):
-    phases.take("wait-log", actor=actor, pattern=r"PERF STARTUP (\d+) ([^\n]+)")
+def paper_launch(phases, owner, actor):
+    launch = phases.take("paper-launch", actor=actor)
+    started = launch["process_start_ms"]
+    if type(started) is not int or not owner["started_ms"] <= started <= launch["started_ms"]:
+        raise ValueError(f"Process start outside launch owner: {actor}")
+    return launch
+
+
+def observed_by(wait, marker):
+    # Polling can find a line that was already present when the wait began.
+    bounds(marker, marker)
+    if marker > wait["ended_ms"]:
+        raise ValueError(f"Log marker after wait ended: {wait['actor']} {wait['pattern']}")
+
+
+def wait_ready(phases, actor, startup=None):
+    wait = phases.take("wait-log", actor=actor, pattern=r"PERF STARTUP (\d+) ([^\n]+)")
+    if startup is not None:
+        observed_by(wait, startup["event_ms"])
     phases.take("wait-log", actor=actor, pattern=r"Done \(")
-    if enabled:
-        snapshot_wait(phases, actor)
+    if startup is not None and startup["enabled"]:
+        snapshot_wait(phases, actor, startup["publication_ms"])
 
 
-def snapshot_wait(phases, actor):
+def snapshot_wait(phases, actor, publication):
     phases.take("wait-log", actor=actor,
                 pattern=r"Native ALI snapshot ready: (\d+) compressed bytes, (\d+) chunks, (\d+) ms")
-    phases.take("wait-log", actor=actor, pattern=r"PERF SNAPSHOT_READY (\d+)")
+    ready = phases.take("wait-log", actor=actor, pattern=r"PERF SNAPSHOT_READY (\d+)")
+    observed_by(ready, publication)
 
 
 def snapshot(phase, enabled):
@@ -145,7 +163,7 @@ def completions(phase, names):
 
 def replay_transfers(phases, wave, names):
     with phases.inside("transfer-wave", wave=wave, clients=len(names)) as interval:
-        phases.take("transfer-cooldown", wave=wave)
+        cooldown = phases.take("transfer-cooldown", wave=wave)
         wait = phases.take("transfer-wait", wave=wave, pattern=(
             r"PERF COMPLETE (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) (\d+) observed_ms=(\d+)"))
         clients = []
@@ -156,6 +174,8 @@ def replay_transfers(phases, wave, names):
             if client["client"] != name:
                 raise ValueError(f"Wrong client observation for {wave}: {name}")
             within(interval, client["first_send_ms"], client["complete_ms"])
+            if client["first_send_ms"] < cooldown["ended_ms"]:
+                raise ValueError(f"Transfer sent before cooldown ended: {wave} {name}")
             bounds(client["complete_ms"], client["data_observed_ms"])
             bounds(client["data_observed_ms"], observed["observed_ms"])
             client["completion_seconds"] = (client["complete_ms"] - client["first_send_ms"]) / 1000
@@ -167,16 +187,18 @@ def replay_trial(phases, paths, label, steady_seconds, network):
     enabled = label.endswith("-enabled")
     names = tuple("perf-" + name for name in CLIENTS)
     with phases.inside("trial", trial=label, enabled=enabled) as trial:
-        launch = phases.take("paper-launch", actor=label)
+        launch = paper_launch(phases, trial, label)
         started = launch["process_start_ms"]
-        bounds(started, launch["started_ms"])
         with phases.inside("paper-startup", trial=label, enabled=enabled) as startup:
-            wait_ready(phases, label, enabled)
+            wait_ready(phases, label, startup)
         steady = idle_bounds(phases.take("steady", trial=label), steady_seconds)
         with phases.inside("reload", trial=label, enabled=enabled) as reload:
-            phases.take("wait-log", actor=label, pattern=r"PERF RELOAD (\d+)")
+            wait = phases.take("wait-log", actor=label, pattern=r"PERF RELOAD (\d+)")
+            if reload["command_ms"] > wait["started_ms"]:
+                raise ValueError(f"Reload wait started before the command: {label}")
+            observed_by(wait, reload["event_ms"])
             if enabled:
-                snapshot_wait(phases, label)
+                snapshot_wait(phases, label, reload["publication_ms"])
         gc = phases.take("post-gc", trial=label)
         bounds(gc["started_ms"], gc["gc_start_ms"])
         client_start = None
@@ -184,9 +206,11 @@ def replay_trial(phases, paths, label, steady_seconds, network):
         if label == "pair-3-enabled":
             with phases.inside("client-launch-wave", clients=2,
                                pattern=r"SMOKE: initialized explicit client driver") as client_launch:
-                for name in CLIENTS:
-                    phases.take("client-launch", actor=name)
-                completions(client_launch, names)
+                launches = [phases.take("client-launch", actor=name) for name in CLIENTS]
+                # The harness starts polling after all subprocesses have been launched.
+                for detail in completions(client_launch, names):
+                    if detail["observed_ms"] < launches[-1]["ended_ms"]:
+                        raise ValueError("Client observation before launch polling")
             client_start = client_launch["started_ms"]
             initial = phases.take("client-initial-wave", clients=2,
                                   pattern=r"NATIVE SMOKE PASS: ALI JEI parity fixtures \[initial\]")
@@ -205,7 +229,8 @@ def replay_trial(phases, paths, label, steady_seconds, network):
     ticks = read_ticks(paths[label + "-ticks.tsv"])
     rss = read_rss(paths[label + "-rss.tsv"])
     require_same(trial["sample_counts"], {"ticks": len(ticks), "rss": len(rss)}, f"Raw sample counts for {label}")
-    bounds(started, min(ticks[0][0], rss[0][0]))
+    if ticks[0][0] < launch["started_ms"] or rss[0][0] < launch["ended_ms"]:
+        raise ValueError(f"Raw sample predates Paper launch: {label}")
     bounds(ticks[-1][0], cleanup["ended_ms"])
     # A sampler that read /proc just before exit may flush after stop() returns.
     bounds(rss[-1][0], trial["ended_ms"])
@@ -213,8 +238,7 @@ def replay_trial(phases, paths, label, steady_seconds, network):
     reload_snapshot = snapshot(reload, enabled)
     start_event = startup["event_ms"]
     start_ready = startup["publication_ms"]
-    bounds(started, start_event)
-    bounds(start_ready if enabled else start_event, startup["ended_ms"])
+    bounds(launch["started_ms"], start_event)
     first_tick = next((r[0] for r in ticks if r[0] >= start_event), None)
     bounds(first_tick, steady[0])
     command, event, publication = reload["command_ms"], reload["event_ms"], reload["publication_ms"]
@@ -266,9 +290,9 @@ def replay_evaluation(root, candidate, budget=None):
         phases.take("paper-runtime")
         phases.take("expanded-fixture", extra_tables=environment["extra_tables"],
                     fixture_sha256=environment["fixture_sha256"])
-        with phases.inside("world-warmup"):
-            phases.take("paper-launch", actor="warmup")
-            wait_ready(phases, "warmup", False)
+        with phases.inside("world-warmup") as warmup:
+            paper_launch(phases, warmup, "warmup")
+            wait_ready(phases, "warmup")
         trials = [replay_trial(phases, paths, label, steady, network) for label in PAIRED_TRIALS]
         phases.take("report")
     phases.take("final-cleanup")

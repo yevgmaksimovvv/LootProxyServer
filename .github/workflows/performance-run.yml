@@ -114,7 +114,7 @@ jobs:
           cp ci-artifact/manifest.json ci-diagnostics/build-manifest.json
 
       - name: Mark runtime artifact acquisition start
-        run: date +%s%3N > ci-diagnostics/runtime-acquisition-start-ms.txt
+        run: python3 -c 'from time import monotonic_ns; print(monotonic_ns() // 1_000_000)' > ci-diagnostics/runtime-acquisition-start-ms.txt
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -131,7 +131,7 @@ jobs:
           printf '%s\n' "$checkout_sha" > ci-diagnostics/checkout-sha.txt
           python3 scripts/ci_runtime.py verify --candidate-sha "$CANDIDATE_SHA" 2>&1 | tee ci-diagnostics/runtime-verify.log
           cp ci-runtime/manifest.json ci-diagnostics/runtime-manifest.json
-          date +%s%3N > ci-diagnostics/runtime-acquisition-end-ms.txt
+          python3 -c 'from time import monotonic_ns; print(monotonic_ns() // 1_000_000)' > ci-diagnostics/runtime-acquisition-end-ms.txt
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -205,12 +205,27 @@ jobs:
           CERTIFY: ${{ inputs.certify }}
           REFERENCE: ${{ inputs.reference }}
         run: |
+          set -euo pipefail
           if [[ "$CERTIFY" == true ]]; then
             python3 scripts/performance_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA" --budget docs/performance-certification-budget.json --require-calibrated
           elif [[ "$REFERENCE" == true ]]; then
             python3 scripts/performance_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA"
           elif [[ "$SCENARIO" == paired ]]; then
-            python3 scripts/performance_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA" --budget docs/performance-budget.json
+            results=performance-results
+            budget=docs/performance-budget.json
+            python3 scripts/performance_evaluator.py --results "$results" --candidate-sha "$CANDIDATE_SHA" --budget "$budget"
+            PYTHONPATH=scripts python3 - "$results" "$CANDIDATE_SHA" "$budget" <<'PY'
+          from pathlib import Path
+          import sys
+
+          from performance_replay import read_json, replay_evaluation, require_same
+
+          results, candidate, budget = sys.argv[1:]
+          evidence = Path(results)
+          evaluation = replay_evaluation(evidence, candidate, read_json(Path(budget)))
+          require_same(read_json(evidence / "evaluation.json"), evaluation, "Stored hosted evaluation")
+          print("Hosted paired evaluation matches replayed raw evidence.")
+          PY
           else
             python3 scripts/concurrency_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA" --count "$SCENARIO"
           fi

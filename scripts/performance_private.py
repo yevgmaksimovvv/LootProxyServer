@@ -22,7 +22,7 @@ BUDGET = Path("docs/performance-certification-budget.json")
 BUILD_MANIFEST = Path("ci-artifact/manifest.json")
 DRY_RUN = "dry-run.json"
 WORKFLOW = ".github/workflows/dry-run.yml"
-PUBLIC_WORKFLOW = ".github/workflows/ci.yml"
+PUBLIC_WORKFLOW = ".github/workflows/performance-certification.yml"
 MAIN = "refs/heads/main"
 GUEST_PLATFORM = "Linux"
 GUEST_ARCH = "aarch64"
@@ -225,6 +225,11 @@ def receipt_data(root, folder, pins, *, live):
     if folder.resolve() != folder:
         raise ValueError("Redirected private evidence directory")
     paths = evidence_paths(folder)
+    checksums = {name: sha256(path) for name, path in paths.items()}
+    series = tuple(name for name in PAIRED_FILES if name.endswith(".tsv"))
+    if any(all(checksums[name] == reference["evidence_sha256"][name] for name in series)
+           for reference in budget["profiles"][0]["references"]):
+        raise ValueError("Private dry run repeats a historical reference's raw measurements")
     environment = read_json(paths["environment.json"])
     expected = {"candidate": pins.candidate, "checkout": pins.candidate, "upstream": build["upstream_revision"],
                 "build_manifest_sha256": pins.build_manifest_sha256, "run_id": pins.run_id,
@@ -251,7 +256,7 @@ def receipt_data(root, folder, pins, *, live):
                             "run_url": f"https://github.com/{CONTROLLER_REPOSITORY}/actions/runs/{pins.run_id}/attempts/{pins.run_attempt}"},
             "reference_controller_sha": pins.reference_controller, "budget_sha256": pins.budget_sha256,
             "build_manifest_sha256": pins.build_manifest_sha256, "runtime_manifest_sha256": pins.runtime_manifest_sha256,
-            "evidence_sha256": {name: sha256(path) for name, path in paths.items()},
+            "evidence_sha256": checksums,
             "evaluation": result}
 
 
@@ -265,11 +270,13 @@ def create(root, folder, pins):
     return receipt
 
 
-def verify(root, folder, pins):
+def verify(root, folder, pins, *, reviewed_digest):
     path = ordinary_file(folder / DRY_RUN)
     if {entry.name for entry in folder.iterdir()} != {*PAIRED_FILES, DRY_RUN}:
         raise ValueError("Unexpected or missing private dry-run evidence file")
-    stored = read_json(path)
+    if not isinstance(reviewed_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", reviewed_digest):
+        raise ValueError("Missing or invalid trusted dry-run receipt digest")
+    stored = read_pinned_json(path, reviewed_digest, "dry-run receipt")
     require_same(stored, receipt_data(root, folder, pins, live=False), "Stored private dry-run receipt")
     return stored
 
@@ -279,19 +286,29 @@ def main(argv=None):
     parser.add_argument("command", choices=("preflight", "create", "verify"))
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--live", action="store_true", help="Preflight the admitted guest and installed runtime files")
+    parser.add_argument("--dry-run-sha256", help="Trusted receipt digest from the private job log, required for verify")
     for field in Pins.__dataclass_fields__:
         parser.add_argument("--" + field.replace("_", "-"), required=True)
     args = parser.parse_args(argv)
+    if args.live and args.command != "preflight":
+        parser.error("--live is available only for preflight")
+    if (args.dry_run_sha256 is not None) != (args.command == "verify"):
+        parser.error("--dry-run-sha256 is required for verify and unavailable for other commands")
     try:
         pins = Pins(**{field: getattr(args, field) for field in Pins.__dataclass_fields__})
         root = args.root.absolute()
         folder = args.evidence.absolute() if args.evidence is not None else root / "performance-results"
         if args.command == "preflight":
-            preflight(root, pins)
+            if args.live:
+                verify_dispatch(pins)
+            preflight(root, pins, live=args.live)
             print("Private dry-run source, reviewed budget and manifests verified")
         else:
-            action = create if args.command == "create" else verify
-            action(root, folder, pins)
+            if args.command == "create":
+                create(root, folder, pins)
+            else:
+                verify(root, folder, pins, reviewed_digest=args.dry_run_sha256)
             print(f"dry_run_sha256={sha256(folder / DRY_RUN)}")
     except (AttributeError, KeyError, TypeError, ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"Private dry run rejected: {error}", file=sys.stderr)

@@ -30,6 +30,33 @@ IMAGE = "controlled-image-1"
 HOST_CPU = "Apple M-series"
 
 
+def move_clock(record, offset):
+    stamps = {"started_ms", "ended_ms", "process_start_ms", "event_ms", "publication_ms", "gc_start_ms",
+              "scheduled_send_ms", "observed_ms", "first_send_ms", "last_send_ms", "complete_ms",
+              "data_observed_ms", "command_ms", "first_tick_ms", "end_ms"}
+    if isinstance(record, list):
+        return [move_clock(item, offset) for item in record]
+    if not isinstance(record, dict):
+        return record
+    shifted = {}
+    for key, value in record.items():
+        if value is not None and key in stamps:
+            shifted[key] = value + offset
+        elif value is not None and key.endswith("_bounds_ms"):
+            shifted[key] = [stamp + offset for stamp in value]
+        elif key == "sends":
+            shifted[key] = [[str(int(stamp) + offset), count] for stamp, count in value]
+        elif key == "server_requests":
+            shifted[key] = [[name, str(int(stamp) + offset)] for name, stamp in value]
+        elif key == "ready_monotonic_ns":
+            advance = offset * 1_000_000
+            shifted[key] = ({name: stamp + advance for name, stamp in value.items()}
+                            if isinstance(value, dict) else value + advance)
+        else:
+            shifted[key] = move_clock(value, offset)
+    return shifted
+
+
 class PrivateEvidenceTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -130,13 +157,23 @@ class PrivateEvidenceTests(unittest.TestCase):
                                   "upstream_revision": PINNED_UPSTREAM_REVISION, "platform": "Linux",
                                   "architecture": "aarch64", "dependencies": entries})
 
-    def write_pair(self, folder, candidate, run, **variants):
+    def write_pair(self, folder, candidate, run, *, clock_run=None, **variants):
         binding = {"candidate": candidate, "checkout": candidate, "upstream": PINNED_UPSTREAM_REVISION,
                    "build_manifest_sha256": sha256(self.build), "run_id": run, "run_attempt": "1",
                    "runner_name": RUNNER, "runner_environment": "self-hosted"}
         environment = write_fixture(folder, binding, **variants)
         environment.update(cpu="Architecture: aarch64\nCPU(s): 4\nModel name: -", runner_arch="ARM64")
         write_json(folder / "environment.json", environment)
+        offset = (int(run) if clock_run is None else clock_run) * 1_000_000
+        for path in folder.glob("*.tsv"):
+            shifted = []
+            for line in path.read_text(encoding="utf-8").splitlines():
+                stamp, values = line.split("\t", 1)
+                shifted.append(f"{int(stamp) + offset}\t{values}\n")
+            path.write_text("".join(shifted), encoding="utf-8")
+        for name in ("phases.json", "trials.json", "network.json"):
+            path = folder / name
+            write_json(path, move_clock(read_json(path), offset))
         write_json(folder / "evaluation.json", load_pair(folder, candidate))
 
     def prepare_budget(self):
@@ -160,7 +197,13 @@ class PrivateEvidenceTests(unittest.TestCase):
     def capture(self):
         with patch.dict(os.environ, self.context, clear=True), patch("performance_private.platform.system", return_value="Linux"), \
                 patch("performance_private.platform.machine", return_value="aarch64"):
-            return private.create(self.root, self.evidence, self.pins)
+            value = private.create(self.root, self.evidence, self.pins)
+        self.trusted_receipt_digest = sha256(self.evidence / private.DRY_RUN)
+        return value
+
+    def verify(self, pins=None):
+        return private.verify(self.root, self.evidence, pins or self.pins,
+                              reviewed_digest=self.trusted_receipt_digest)
 
     def test_end_to_end_and_offline_replay_with_only_guest_manifest(self):
         output = self.capture()
@@ -174,7 +217,7 @@ class PrivateEvidenceTests(unittest.TestCase):
             binary.unlink()
         with patch.dict(os.environ, {"GITHUB_RUN_ID": "unrelated"}, clear=True), \
                 patch("performance_private.platform.machine", side_effect=AssertionError("offline host inspected")):
-            self.assertEqual(private.verify(self.root, self.evidence, self.pins), output)
+            self.assertEqual(self.verify(), output)
         with self.assertRaisesRegex(ValueError, "unused receipt"):
             self.capture()
 
@@ -235,23 +278,23 @@ class PrivateEvidenceTests(unittest.TestCase):
         data = path.read_text(encoding="utf-8")
         path.write_text(data + data.splitlines()[-1] + "\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "RSS samples"):
-            private.verify(self.root, self.evidence, self.pins)
+            self.verify()
         rows = data.splitlines()
         stamp, current, peak = rows[-1].split("\t")
         rows[-1] = "\t".join((stamp, str(int(current) + 1), peak))
         path.write_text("\n".join(rows) + "\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "private dry-run receipt differs"):
-            private.verify(self.root, self.evidence, self.pins)
+            self.verify()
         path.write_text(data)
         evaluation = self.evidence / "evaluation.json"
         result = read_json(evaluation)
         write_json(evaluation, {**result, "status": "substituted"})
         with self.assertRaisesRegex(ValueError, "uncalibrated evaluation differs"):
-            private.verify(self.root, self.evidence, self.pins)
+            self.verify()
         write_json(evaluation, result)
         self.build.write_text(self.build.read_text() + "\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "build manifest digest differs"):
-            private.verify(self.root, self.evidence, self.pins)
+            self.verify()
 
     def test_wrong_external_pins_and_certificate_cannot_pass_offline(self):
         self.capture()
@@ -260,13 +303,38 @@ class PrivateEvidenceTests(unittest.TestCase):
                              ("approved_host_cpu", "unreviewed"), ("approved_runner", "unreviewed"),
                              ("approved_image", "unreviewed")):
             with self.subTest(field=field), self.assertRaises(ValueError):
-                private.verify(self.root, self.evidence, replace(self.pins, **{field: value}))
+                self.verify(replace(self.pins, **{field: value}))
         with self.assertRaisesRegex(ValueError, "first attempt"):
             replace(self.pins, run_attempt="2")
         certificate = self.evidence / "certificate.json"
         certificate.write_bytes((self.evidence / private.DRY_RUN).read_bytes())
         with self.assertRaisesRegex(ValueError, "unexpected|Unexpected"):
-            private.verify(self.root, self.evidence, self.pins)
+            self.verify()
+
+    def test_self_consistent_rewrite_of_unmeasured_sample_and_receipt_fails(self):
+        self.capture()
+        path = self.evidence / "pair-1-baseline-rss.tsv"
+        rows = path.read_text(encoding="utf-8").splitlines()
+        stamp, current, peak = rows[-1].split("\t")
+        rows[-1] = "\t".join((stamp, str(int(current) + 1), peak))
+        path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        receipt_path = self.evidence / private.DRY_RUN
+        receipt = read_json(receipt_path)
+        receipt["evidence_sha256"][path.name] = sha256(path)
+        write_json(receipt_path, receipt)
+        with self.assertRaisesRegex(ValueError, "dry-run receipt digest differs"):
+            self.verify()
+
+    def test_same_raw_measurements_as_a_reference_cannot_create(self):
+        self.write_pair(self.evidence, CANDIDATE, "404", clock_run=1)
+        with self.assertRaisesRegex(ValueError, "repeats a historical reference"):
+            self.capture()
+
+    def test_same_raw_measurements_as_a_reference_cannot_verify(self):
+        self.capture()
+        self.write_pair(self.evidence, CANDIDATE, "404", clock_run=1)
+        with self.assertRaisesRegex(ValueError, "repeats a historical reference"):
+            self.verify()
 
     def test_public_certification_rejects_private_budget_and_renamed_receipt(self):
         self.capture()
@@ -294,10 +362,25 @@ class PrivateEvidenceTests(unittest.TestCase):
         self.capture()
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            self.assertEqual(private.main(["verify", *args]), 0)
+            self.assertEqual(private.main(["verify", *args, "--dry-run-sha256", self.trusted_receipt_digest]), 0)
         self.assertEqual(stdout.getvalue().strip(), f"dry_run_sha256={sha256(self.evidence / private.DRY_RUN)}")
         self.assertEqual(stderr.getvalue(), "")
         self.assertEqual(set(entry.name for entry in self.evidence.iterdir()), {*private.PAIRED_FILES, private.DRY_RUN})
+
+    def test_guest_preflight_checks_live_binaries_before_any_paired_evidence(self):
+        args = ["--root", str(self.root), "--evidence", str(self.root / "not-yet-collected")]
+        for field in fields(self.pins):
+            args.extend(("--" + field.name.replace("_", "-"), getattr(self.pins, field.name)))
+        paper = self.root / ".ci-runtime/paper-26.3-272.jar"
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, self.context, clear=True), patch("performance_private.platform.system", return_value="Linux"), \
+                patch("performance_private.platform.machine", return_value="aarch64"), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertEqual(private.main(["preflight", "--live", *args]), 0)
+            paper.unlink()
+            self.assertEqual(private.main(["preflight", "--live", *args]), 1)
+            self.assertEqual(private.main(["preflight", *args]), 0)
+        self.assertIn("paper-26.3-272.jar", stderr.getvalue())
 
 
 if __name__ == "__main__":

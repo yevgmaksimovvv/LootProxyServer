@@ -2,17 +2,32 @@
 
 ## Unreleased
 
+Version 0.2.0-rc.3 is under review. The published rc.2 kit is unchanged.
+
+## 0.2.0-rc.3
+
+### Paper and Fabric
+
+- Restore enchantment tooltips on Paper 26.3 build 272 and include 17 ALI supplemental loot resources. Datapacks can override these entries for display without changing gameplay drops.
+- Check the Paper target and the Native and Access fingerprints at startup. Use `/lootproxy status` to inspect snapshot health, skipped resources and transfers.
+- Combine pending reload notifications into one rebuild. Reconnect after a successful reload to refresh JEI.
+- Verify the exact Fabric ALI and ACI pair offline against `release-manifest.json`. A same-name ACI 1.7.0 download can use an incompatible tooltip format.
+
 ### Infrastructure
 
-- Validate the proposed merge and main push in CI, with real Paper, Fabric and JEI integration and an operational performance matrix.
-- Separate hosted performance diagnostics from controlled release certification.
+- Separate local build instructions and portable Python tests from the Ubuntu game setup.
+- Validate proposed merges and main pushes in CI. Exercise JEI with and without JReiProxyServer and test interrupted transfers, reloads and recovery.
 - Capture bounded, sanitized diagnostics when a performance scenario stalls.
+- Separate reload and synchronization measurements. Replay raw performance samples against reviewed reference data for certification.
 - Check release intent before building for publication and require an explicit stable publication mode.
+- Verify the target commit and the certificate from the same workflow run before publishing.
 - Document the rc.2 download, verification, installation and rollback path.
 
-### Gameplay
+### Known limits
 
-- This update documents and verifies the existing ALI behavior. The published rc.2 kit is unchanged.
+- Rebuilds still run on the server thread and can pause ticks. Large snapshots or simultaneous requests can exceed the client's 30-second timeout.
+- A completed transfer can contain partial data. Arbitrary plugin rewards are outside the bridge's scope.
+- Hosted performance results do not certify a release.
 
 ## 0.2.0-rc.2
 

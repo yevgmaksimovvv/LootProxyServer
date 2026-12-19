@@ -150,6 +150,21 @@ class DeadlineTests(unittest.TestCase):
 
 
 class ProcessEvidenceTests(unittest.TestCase):
+    def test_runner_shutdown_breadcrumb_is_numeric_and_excludes_child_text(self):
+        from performance_diagnostics import heartbeat
+        rows = {"secret": {"returncode": None, "resources": {"rss_kib": 86, "cpu_ticks": 7},
+                           "last_progress": {"stage": "::danger::"}},
+                "finished": {"returncode": 0, "resources": {"rss_kib": 42, "cpu_ticks": 8}},
+                "other": {"returncode": None, "resources": None}}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "meminfo"
+            path.write_text("MemAvailable:  137 kB\nSwapFree: 2 kB\nPrivate: secret\n")
+            self.assertEqual(heartbeat(rows, path),
+                             {"running": 2, "observed": 1, "rss_kib": 86, "cpu_ticks": 7,
+                              "MemAvailable": 137, "SwapFree": 2})
+            path.unlink()
+            self.assertNotIn("MemAvailable", heartbeat(rows, path))
+
     def test_archived_queue_stays_with_its_trial_after_work_path_reused(self):
         with tempfile.TemporaryDirectory() as path:
             directory = Path(path)

@@ -54,3 +54,11 @@ The mandatory benchmark validates complete evidence and hard operational limits.
 - Initial cold platform comparison [#48826990719](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48826990719) measured 171.14s vs 118.62s and excluded NeoForge. Exact archive hashes differed only for generated Architectury injector identifiers; normalized comparison is recorded in the PR evidence.
 
 References: [setup-gradle cache keys](https://github.com/gradle/actions/blob/8da46b539cd8fe6ab27ca75128919a18d757604c/docs/setup-gradle.md#cache-keys), [GitHub cache scope](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), [workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+
+If a hosted runner shuts down before the upload step, check the last
+`PHASE START`, `WAVE WAIT` and `PERF RESOURCES` lines. The latter reports
+the number of running groups, groups with observations, their last summed
+RSS (KiB) and CPU ticks, and Linux MemAvailable and SwapFree (KiB) when
+present. Samples may be stale and shared pages can be counted more than
+once. A shutdown signal alone cannot identify the cause. Missing evidence
+still fails the gate.

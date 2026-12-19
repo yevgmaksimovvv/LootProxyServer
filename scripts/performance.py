@@ -334,6 +334,45 @@ def client_start_wave(clients, projects):
     return launch, {project.name: record["ready_monotonic_ns"] for _, _, project in clients}
 
 
+def schedule_transfers(clients, waits, record, deadline):
+    paths = [project / "run/performance-request.txt" for _, _, project in clients]
+    if record["wave"] != "overlap":
+        record["scheduled_send_ms"] = now() + TRANSFER_LEAD_MS
+        for path in paths:
+            signal_file(path, str(record["scheduled_send_ms"]))
+        return
+
+    # A timestamp alone can land between slow render ticks on different clients.
+    # Keep both clients in the callback that acknowledged this particular wave.
+    if len(set(paths)) != 2 or len(paths) != 2 or len(waits) != 2:
+        raise ValueError("Expected two independent clients for paired overlap")
+    token = record["arm_token"] = now()
+    armed = record["armed_ms"] = {}
+    arm_deadline = min(deadline, time.monotonic() + 15)
+    for path in paths:
+        signal_file(path, f"arm {token}")
+
+    def acknowledge(name, match, data):
+        armed[name] = int(match[1])
+
+    try:
+        wait_wave(waits, rf"PERF ARMED {token} (\d+)\b", 15,
+                  on_complete=acknowledge, deadline=arm_deadline)
+    except WaveFailure as error:
+        record["unfinished"] = unfinished_states(error)
+        raise
+    release = now()
+    if (set(armed) != {project.name for _, _, project in clients}
+            or any(not token <= stamp <= release for stamp in armed.values())):
+        raise RuntimeError("Missing or stale render tick acknowledgement")
+    record["release_ms"] = release
+    start = record["scheduled_send_ms"] = release + TRANSFER_LEAD_MS
+    for path in paths:
+        signal_file(path, f"go {token} {start}")
+    if now() >= start:
+        raise RuntimeError("Missed the paired transfer release time")
+
+
 def transfers(clients, label, server_log, ready_since):
     # Completion was observed after server request acceptance. Retain the conservative
     # 12-second cooldown allowance, but credit elapsed idle time instead of sleeping twice.
@@ -346,12 +385,9 @@ def transfers(clients, label, server_log, ready_since):
         time.sleep(cooldown["remaining_seconds"])
         cooldown["ready_monotonic_ns"] = time.monotonic_ns()
     deadline = time.monotonic() + 110
-    start = now() + TRANSFER_LEAD_MS
     offsets = [log.stat().st_size for _, log, _ in clients]
     server_offset = server_log.stat().st_size
-    for _, _, project in clients:
-        signal_file(project / "run/performance-request.txt", str(start))
-    with journal.phase("transfer-wait", wave=label, deadline_seconds=110, scheduled_send_ms=start) as record:
+    with journal.phase("transfer-wait", wave=label, deadline_seconds=110) as record:
         def observed(name, match, data):
             a, b, attempts, size, digest, entries, observed_ms = match.groups()
             sends = re.findall(r"PERF SEND (\d+) (\d+)", data)
@@ -366,6 +402,7 @@ def transfers(clients, label, server_log, ready_since):
 
         waits = [(project.name, proc, log, offset)
                  for (proc, log, project), offset in zip(clients, offsets)]
+        schedule_transfers(clients, waits, record, deadline)
         # Preserve the shared allowance for the scheduled start, original
         # three 30s attempts, and diagnostic/decoding margin.
         completed = await_clients(record, waits, COMPLETE, 110, observed=observed, deadline=deadline)

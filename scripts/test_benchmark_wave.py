@@ -16,6 +16,75 @@ class Alive:
 
 
 class WaveTests(unittest.TestCase):
+    def test_overlap_waits_for_both_current_render_ticks_before_release(self):
+        # Replay the two different tick delays from a failed simultaneous send.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clients = []
+            waits = []
+            for name in ("perf-PerfAlpha", "perf-PerfBeta"):
+                project = root / name
+                (project / "run").mkdir(parents=True)
+                log = project / "client.log"
+                log.write_text("PERF ARMED 10000 10000\n")
+                clients.append((Alive(), log, project))
+                waits.append((name, clients[-1][0], log, log.stat().st_size))
+            record = {"wave": "overlap"}
+            clock = [10000]
+            def acknowledge(path, command):
+                if command.startswith("arm "):
+                    self.assertEqual(command, "arm 10000")
+                    project = path.parent.parent
+                    clock[0] = 12178 if project.name.endswith("Alpha") else 15795
+                    with (project / "client.log").open("a") as stream:
+                        stream.write(f"PERF ARMED 10000 {clock[0]}\n")
+                else:
+                    self.assertEqual(clock[0], 15795)
+                    performance_signal(path, command)
+
+            performance_signal = performance.signal_file
+            with patch.object(performance, "signal_file", side_effect=acknowledge), \
+                    patch.object(performance, "now", side_effect=lambda: clock[0]):
+                performance.schedule_transfers(clients, waits, record, performance.time.monotonic() + 110)
+            self.assertEqual(record["armed_ms"], {"perf-PerfAlpha": 12178, "perf-PerfBeta": 15795})
+            self.assertEqual(record["release_ms"], 15795)
+            self.assertEqual(record["scheduled_send_ms"], 18295)
+            for _, _, project in clients:
+                self.assertEqual((project / "run/performance-request.txt").read_text(), "go 10000 18295")
+
+    def test_stale_or_missing_arm_cannot_release_either_client(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clients = []
+            waits = []
+            for index in range(2):
+                project = root / str(index)
+                (project / "run").mkdir(parents=True)
+                log = project / "client.log"
+                log.write_text(f"PERF ARMED {10000 - index} 10001\n")
+                proc = Alive()
+                if index:
+                    proc.returncode = 1
+                clients.append((proc, log, project))
+                waits.append((project.name, proc, log, 0))
+            record = {"wave": "overlap"}
+            with patch.object(performance, "now", return_value=10000), self.assertRaises(performance.WaveFailure):
+                performance.schedule_transfers(clients, waits, record, performance.time.monotonic() + 110)
+            self.assertNotIn("release_ms", record)
+            for _, _, project in clients:
+                self.assertEqual((project / "run/performance-request.txt").read_text(), "arm 10000")
+
+    def test_other_waves_keep_the_numeric_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            (project / "run").mkdir()
+            for wave in ("single", "ordinary", "expanded"):
+                record = {"wave": wave}
+                with patch.object(performance, "now", return_value=10000):
+                    performance.schedule_transfers([(Alive(), None, project)], [], record, 100)
+                self.assertEqual((project / "run/performance-request.txt").read_text(), "12500")
+                self.assertEqual(record, {"wave": wave, "scheduled_send_ms": 12500})
+
     def test_completed_client_is_observed_before_stalled_client_deadline(self):
         self.assertTrue(hasattr(performance, "wait_wave"))
         with tempfile.TemporaryDirectory() as directory:

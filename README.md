@@ -66,15 +66,15 @@ gradle -p native build --dependency-verification strict
 
 The build runs Java tests and PMD, CPD and SpotBugs checks for project-owned code. The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
 
-With Python 3.11 or newer, run the script tests independently of the Java build:
+Run the script tests independently of the Java build with Python 3.11 or newer. Use `python3` in the command below if it points to a supported version:
 
 ```sh
-python3 -m unittest discover -s scripts -p 'test_*.py' -v
+python3.11 -m unittest discover -s scripts -p 'test_*.py' -v
 ```
 
 ### Isolated game integration on Ubuntu
 
-The [integration workflow](.github/workflows/integration.yml) runs on Ubuntu 26.04 with the same JDK and Gradle versions and Python 3. The graphical smoke test uses Xvfb with Mesa llvmpipe over EGL and a software Vulkan fallback supplied by Mesa Lavapipe. Install the same packages as [CI](scripts/headless_graphics.py):
+The [integration workflow](.github/workflows/integration.yml) runs on Ubuntu 26.04 with the same JDK, Gradle and Python requirements. The graphical smoke test uses Xvfb with Mesa llvmpipe over EGL and Mesa Lavapipe for software Vulkan. Install the same packages as [CI](scripts/headless_graphics.py):
 
 ```sh
 sudo apt-get update

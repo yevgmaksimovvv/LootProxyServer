@@ -1,0 +1,17 @@
+name: Feature request
+description: Describe a use case and a way to verify it
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Include the affected platform and an example loot source. Omit private data.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What result should the player or administrator see?
+      description: Give a small example and explain how to check it.
+    validations:
+      required: true

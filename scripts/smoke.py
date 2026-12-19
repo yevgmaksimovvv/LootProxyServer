@@ -13,8 +13,75 @@ from concurrent.futures import ThreadPoolExecutor
 from paper_runtime import acquire_paper, launch_paper
 from integration_fixture import prepare_fixture, signal_file
 from client_runtime import prepare_client
+from ci_artifact import PINNED_UPSTREAM_REVISION
+from runtime_inputs import digest_file
 
 root = pathlib.Path(__file__).resolve().parent.parent
+REQUEST = r"\[ali\] Data not ready\. Requesting data from server \(Attempt ([123])/3\)"
+EXHAUSTED = r"\[ali\] CRITICAL: Could not fetch data from server after 3 attempts"
+START = r"\[ali\] Started receiving data"
+FINISH = r"\[ali\] Finished receiving data"
+INDEX = r"\[ali\] Adding loot information to JEI"
+JREI_WARNING = r"\[JReiProxyServer\] (Failed to encode REI display [^\r\n]+)"
+LINKAGE_ERROR = r"\b(?:NoSuchFieldError|NoSuchMethodError|LinkageError|IllegalAccessError)\b"
+
+
+def unavailable_sessions(profile):
+    # JRei triggers a second recipe registration on one connection.
+    # Minimal Paper needs a second login to exercise the same two cycles.
+    if profile == "minimal":
+        return (("unavailable", 1), ("unavailable-reconnect", 1))
+    if profile == "jrei":
+        return (("unavailable", 2),)
+    raise ValueError(f"Unknown profile: {profile}")
+
+
+def verify_retry_cycles(output):
+    if re.search(rf"{START}|{FINISH}|{INDEX}", output):
+        raise RuntimeError("Failed rebuild served ALI data to a new connection")
+    attempts = re.findall(rf"{REQUEST}|{EXHAUSTED}", output)
+    if attempts != ["1", "2", "3", ""] * 2:
+        raise RuntimeError(f"Expected two complete ALI retry cycles, got: {attempts}")
+
+
+def stop_processes(procs):
+    for proc in reversed(procs):
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+    for proc in procs:
+        try:
+            proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait(timeout=10)
+
+
+def jrei_warning_control(paper, warnings):
+    if not warnings:
+        print("PASS: no JRei REI display warnings to reproduce", flush=True)
+        return
+    fixture = prepare_fixture(root, root / "integration/server/jrei-control",
+                              root / "integration/client/jrei-control", bridge=False)
+    log = root / "paper-jrei-control.log"
+    process = launch_paper(paper, fixture.server, log, ["-Xms1g", "-Xmx3g"])
+    try:
+        wait(process, log, [r"26\.3-272\b", r"Enabling JReiProxyServer v26\.3\.1\b", r"Done \("], 300)
+        output = log.read_text(errors="replace")
+        if "[LootProxyNative]" in output:
+            raise RuntimeError("JRei control loaded the bridge")
+        reproduced = set(re.findall(JREI_WARNING, output))
+        missing = warnings - reproduced
+        if missing:
+            raise RuntimeError(f"JRei-only startup did not reproduce display warnings: {sorted(missing)}")
+        print(f"PASS: JRei-only startup reproduced all {len(warnings)} distinct REI display warnings", flush=True)
+    finally:
+        stop_processes([process])
 
 def require_jei_preview(game):
     image = game / "screenshots" / "lootproxy-zombie.png"
@@ -44,18 +111,26 @@ def wait(proc,log,patterns,seconds,offset=0):
     raise RuntimeError(f"{log.name}: missing {patterns}\n{output[-6000:]}")
 
 
-def prepare_with_paper_startup(process, log, project):
+def ready_snapshot(generation, overrides=0):
+    return (rf"Native ALI snapshot ready: .*state=complete generation={generation}\b.*"
+            rf"supplements=17 overrides={overrides} knownSkips=0\b")
+
+
+def prepare_with_paper_startup(process, log, project, *, jrei=True):
     """Wait for Paper and prepare the independent client concurrently."""
     started = time.monotonic()
+    patterns = [r"26\.3-272\b", ready_snapshot(1), r"Done \("]
+    if jrei:
+        patterns.append(r"Enabling JReiProxyServer v26\.3\.1\b")
     with ThreadPoolExecutor(max_workers=1) as startup:
-        ready = startup.submit(wait, process, log,
-                               [r"26\.3-272\b", r"Native ALI snapshot ready",
-                                r"Enabling JReiProxyServer", r"Done \("], 300)
+        ready = startup.submit(wait, process, log, patterns, 300)
         try:
             prepare_client(project)
             ready.result()
             if process.poll() is not None:
                 raise RuntimeError(f"Paper exited during client preparation: {process.returncode}")
+            if not jrei and "[JReiProxyServer]" in log.read_text(errors="replace"):
+                raise RuntimeError("Minimal Paper profile loaded JReiProxyServer")
         except BaseException:
             # Wake the readiness waiter promptly; main's process-group cleanup
             # remains responsible for waiting and escalation.
@@ -83,31 +158,26 @@ def main():
         wait(s, sl, patterns, 120, offset)
 
 
-    def client_phase(phase, unavailable=False):
+    def client_phase(phase, cycles=0):
+        print(f"BEGIN {profile}/{scenario}/{phase}", flush=True)
         offset = cl.stat().st_size
+        server_offset = sl.stat().st_size
         signal_file(client / "lootproxy-phase.txt", phase)
         wait(c, cl, [rf"SMOKE: joined isolated Paper \[{phase}\]"], 90, offset)
-        if unavailable:
-            # JEI restarts on recipe updates. Each registration can block the render
-            # thread for three 30-second ALI requests, twice on this connection.
-            # Allow both cycles plus startup overhead, but require a real client tick
-            # with a completed, empty JEI runtime, not merely a timeout log.
-            wait(c, cl, [r"\[ali\] Data not ready. Requesting data from server \(Attempt 1/3\)",
-                         r"\[ali\] CRITICAL: Could not fetch data from server after 3 attempts",
+        fresh = rf"SMOKE: fresh JEI runtime \d+ \[{phase}\]"
+        if cycles:
+            # Require a fresh, empty JEI runtime after the final exhausted attempt.
+            exhausted = (EXHAUSTED + ".*") * cycles
+            wait(c, cl, [rf"(?s){exhausted}{fresh}",
                          rf"NATIVE SMOKE PASS: ALI unavailable \[{phase}\]"], 240, offset)
-            output = cl.read_bytes()[offset:].decode(errors="replace")
-            if re.search(r"\[ali\] (Started receiving data|Adding loot information to JEI)", output):
-                raise RuntimeError("Failed rebuild served ALI data to a new connection")
-            attempts = re.findall(
-                r"\[ali\] (?:Data not ready\. Requesting data from server \(Attempt ([123])/3\)"
-                r"|CRITICAL: Could not fetch data from server after 3 attempts)", output)
-            cycle = ["1", "2", "3", ""]
-            if attempts != cycle * 2:
-                raise RuntimeError(f"Expected two complete ALI retry cycles, got: {attempts}")
-            print("PASS: two complete ALI retry cycles without data", flush=True)
         else:
-            wait(c, cl, [r"\[ali\] Adding loot information to JEI",
+            wait(c, cl, [rf"(?s){REQUEST}.*{START}.*{FINISH}", INDEX, fresh,
                          rf"NATIVE SMOKE PASS: ALI JEI parity fixtures \[{phase}\]"], 120, offset)
+        for log, start in ((cl, offset), (sl, server_offset)):
+            if re.search(LINKAGE_ERROR, log.read_bytes()[start:].decode(errors="replace")):
+                raise RuntimeError(f"{log.name}: linkage failure in {phase}")
+        result = f"{cycles} exhausted ALI cycle(s) and empty JEI" if cycles else "fresh ALI request and JEI assertions"
+        print(f"PASS {profile}/{scenario}/{phase}: {result}", flush=True)
 
 
     def disconnect(phase):
@@ -122,26 +192,64 @@ def main():
         zombie = json.loads(zombie_path.read_text())
         zombie["pools"][0]["entries"][0]["name"] = "minecraft:emerald"
         zombie_path.write_text(json.dumps(zombie))
-        server_command("reload", [r"Native ALI snapshot ready"])
+        server_command("reload", [ready_snapshot(2)])
         client_phase("reload")
         disconnect("reload")
+
+    def check_supplement_override():
+        wither = pack / "data/minecraft/fake_loot/entities/wither.json"
+        wither.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / "integration/fixtures/wither-override.json", wither)
+        server_command("reload", [ready_snapshot(3, overrides=1)])
+        client_phase("supplement-override")
+        disconnect("supplement-override")
+        wither.unlink()
+        server_command("reload", [ready_snapshot(4)])
+        client_phase("supplement-removed")
+        disconnect("supplement-removed")
+
+        # Change the active supplement twice in succession without a client
+        # between reloads. Require the exact final stream and another fresh JEI index.
+        server_command("remember-frames", ["SMOKE FIXTURE: remembered frames"])
+        shutil.copy2(root / "integration/fixtures/wither-override.json", wither)
+        server_command("reload", [ready_snapshot(5, overrides=1)])
+        server_command("changed-frames", ["SMOKE FIXTURE: different frames"])
+        wither.unlink()
+        server_command("reload", [ready_snapshot(6)])
+        server_command("compare-frames", ["SMOKE FIXTURE: identical frames"])
+        client_phase("burst-removed")
+        disconnect("burst-removed")
 
 
     scenario = os.environ.get("LOOTPROXY_SMOKE_SCENARIO", "all")
     if scenario not in {"all", "happy-path", "failure-recovery"}:
         raise RuntimeError(f"Unsupported LOOTPROXY_SMOKE_SCENARIO: {scenario}")
 
-
-
+    profile = os.environ.get("LOOTPROXY_SMOKE_PROFILE", "jrei")
+    if profile not in {"minimal", "jrei"}:
+        raise RuntimeError(f"Unsupported LOOTPROXY_SMOKE_PROFILE: {profile}")
+    candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    print(f"RUN profile={profile} scenario={scenario} candidate={candidate} upstream={PINNED_UPSTREAM_REVISION}",
+          flush=True)
     try:
-        fixture = prepare_fixture(root, root / "integration/server/run", root / "integration/client/run")
+        fixture = prepare_fixture(root, root / "integration/server/run", root / "integration/client/run",
+                                  jrei=profile == "jrei")
         server, client, pack = fixture.server, fixture.client, fixture.pack
+        with (client / "options.txt").open("a") as options:
+            options.write("lang:en_us\n")
+            if scenario in {"all", "happy-path"}:
+                options.write("tutorialStep:none\n")
+        (client / "lootproxy-smoke-fixtures").touch()
+        shutil.copy2(root / "integration/fixtures/enchanted-treasure.json",
+                     pack / "data/minecraft/loot_table/chests/buried_treasure.json")
         shutil.copy2(fixture.fixture_jar, fixture.plugins)
+        for jar in sorted((client / "mods").glob("*.jar")):
+            print(f"CLIENT {jar.name} sha256={digest_file(jar)}", flush=True)
         paper = acquire_paper()
         sl = root / "paper-smoke.log"
         s = launch_paper(paper, server, sl, ["-Xms1g", "-Xmx3g"], fixture.agent)
         procs.append(s)
-        prepare_with_paper_startup(s, sl, root / "integration/client")
+        prepare_with_paper_startup(s, sl, root / "integration/client", jrei=profile == "jrei")
         env=os.environ.copy()
         # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
         # Mesa lavapipe also provides a software Vulkan fallback.
@@ -175,25 +283,29 @@ def main():
             disconnect("reconnect")
 
             reload_zombie_emerald()
+            check_supplement_override()
 
         if scenario in {"all", "failure-recovery"}:
             if scenario == "failure-recovery":
                 client_phase("initial")
                 disconnect("initial")
                 reload_zombie_emerald()
-            server_command("fail", [r"Native ALI snapshot unavailable",
+            failed_generation = 7 if scenario == "all" else 3
+            server_command("fail", [rf"Native ALI snapshot unavailable state=unavailable generation={failed_generation}\b"
+                                    r".*bytes=0\b.*activeTransfers=0 retries=0\b",
                                     r"SMOKE FIXTURE: failed rebuild discarded snapshot and pending transfer"])
-            client_phase("unavailable", unavailable=True)
-            disconnect("unavailable")
-            server_command("recover", [r"Native ALI snapshot ready"])
+            failed_offset = cl.stat().st_size
+            for phase, cycles in unavailable_sessions(profile):
+                client_phase(phase, cycles)
+                disconnect(phase)
+            verify_retry_cycles(cl.read_bytes()[failed_offset:].decode(errors="replace"))
+            server_command("recover", [ready_snapshot(failed_generation + 1)])
             client_phase("recovery")
+            disconnect("recovery")
 
-        if scenario == "happy-path":
-            print("PASS: initial sync, same-snapshot reconnect and successful datapack reload", flush=True)
-        elif scenario == "failure-recovery":
-            print("PASS: failed rebuild, no stale data, two complete retry cycles and recovery", flush=True)
-        else:
-            print("PASS: initial sync, same-snapshot reconnect, reload, failed rebuild and recovery", flush=True)
+        for log in (sl, cl):
+            if re.search(LINKAGE_ERROR, log.read_text(errors="replace")):
+                raise RuntimeError(f"{log.name}: linkage failure")
     except BaseException:
         for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):
             if log.exists():
@@ -201,16 +313,10 @@ def main():
                 print(log.read_text(errors="replace")[-18000:],flush=True)
         raise
     finally:
-        for p in reversed(procs):
-            if p.poll() is None:
-                try: os.killpg(p.pid,signal.SIGTERM)
-                except ProcessLookupError: pass
-        for p in procs:
-            try: p.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                try: os.killpg(p.pid,signal.SIGKILL)
-                except ProcessLookupError: pass
-                p.wait(timeout=10)
+        stop_processes(procs)
+    if profile == "jrei":
+        jrei_warning_control(paper, set(re.findall(JREI_WARNING, sl.read_text(errors="replace"))))
+    print(f"PASS {profile}/{scenario}", flush=True)
 
 
 if __name__ == "__main__":

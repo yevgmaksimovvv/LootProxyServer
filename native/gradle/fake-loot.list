@@ -1,0 +1,17 @@
+data/minecraft/fake_loot/entities/bogged.json
+data/minecraft/fake_loot/entities/creeper.json
+data/minecraft/fake_loot/entities/drowned.json
+data/minecraft/fake_loot/entities/fox.json
+data/minecraft/fake_loot/entities/husk.json
+data/minecraft/fake_loot/entities/piglin.json
+data/minecraft/fake_loot/entities/pillager.json
+data/minecraft/fake_loot/entities/skeleton.json
+data/minecraft/fake_loot/entities/stray.json
+data/minecraft/fake_loot/entities/vindicator.json
+data/minecraft/fake_loot/entities/wandering_trader.json
+data/minecraft/fake_loot/entities/witch.json
+data/minecraft/fake_loot/entities/wither.json
+data/minecraft/fake_loot/entities/wither_skeleton.json
+data/minecraft/fake_loot/entities/zombie.json
+data/minecraft/fake_loot/entities/zombie_villager.json
+data/minecraft/fake_loot/entities/zombified_piglin.json

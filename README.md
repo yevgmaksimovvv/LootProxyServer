@@ -11,6 +11,10 @@ Players can look up drops from the connected server in JEI, including chance and
 
 [Report a bug or request a feature](https://github.com/yevgmaksimovvv/LootProxyServer/issues/new/choose) · [Contribute](CONTRIBUTING.md) · [Report a vulnerability privately](SECURITY.md)
 
+![JEI Entity Drops for a zombie with a nether star and a nested diamond drop](docs/images/jei-zombie.png)
+
+[In-game capture](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/50510366240/job/155853986692) from a development build on Paper 26.3 build 272 with Fabric ALI 2.7.0, ACI 1.7.0 and JEI 31.24.0.132. The [test datapack](scripts/integration_fixture.py) gives this zombie a 25% chance of dropping a nether star and a guaranteed diamond. These custom drops come from the server.
+
 ## Compatibility
 
 Paper 26.3 is the supported target. The published rc.2 kit was smoke-tested on Paper 26.3 build 272 with Java 25.
@@ -34,6 +38,8 @@ Follow the [rc.2 installation, verification and rollback guide](docs/install.md)
 
 On Fabric, use the bundled `AdvancedLootInfo-fabric-26.3-2.7.0.jar` and `AdvancedCoreInfo-fabric-26.3-1.7.0.jar` together with the dependencies in the compatibility table. The same-name ACI 1.7.0 from Modrinth uses a different tooltip format.
 
+For builds from current source, [verify the exact client pair and distribution](docs/distribution.md) before launch. See [server startup and snapshot status](docs/operators.md) for plugin and agent checks, partial data and recovery. The historical rc.2 files predate those checks.
+
 ## Scope
 
 - Vanilla and datapack loot tables, nested references, weighted entries and conditional probabilities are evaluated by ALI.
@@ -51,11 +57,11 @@ Use JDK 25 and Gradle 9.7.1. From the repository root, build the Paper plugin an
 ```sh
 git clone https://github.com/yanny7/AdvancedLootInfo.git upstream
 git -C upstream checkout c8818b43eb006f68c342e40096ff1efa3e120fd9
-gradle -p upstream :aci:common:jar :ali:common:jar -Pneoforge_enabled=false -Pforge_enabled=false
+gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar -Pneoforge_enabled=false -Pforge_enabled=false
 gradle -p native build --dependency-verification strict
 ```
 
-The build runs Java tests and PMD, CPD and SpotBugs checks for project-owned code. The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
+The build checks Native and Fabric tooltip codecs in separate JVMs and runs Java tests and PMD, CPD and SpotBugs checks for project-owned code. The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
 
 Run the script tests independently of the Java build with Python 3.11 or newer. Use `python3` in the command below if it points to a supported version:
 
@@ -74,17 +80,17 @@ sudo apt-get install xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa
 
 On macOS arm64, the integration client's strict Gradle lock rejects `ca.weblite:java-objc-bridge:1.1`. Run the graphical smoke test on Ubuntu.
 
-After the build above, build the Fabric mods and isolated server fixture:
+After the build above, build the isolated server fixture:
 
 ```sh
-gradle -p upstream :aci:fabric:shadowJar :ali:fabric:shadowJar -Pneoforge_enabled=false -Pforge_enabled=false
 gradle -p native smokeFixtureJar --dependency-verification strict
 ```
 
-Use a disposable checkout. The harness creates or resets its owned `integration/server/run/` and `integration/client/run/` directories and automatically writes `eula.txt` with `eula=true` for the test server. Run it only if you accept the [Minecraft EULA](https://www.minecraft.net/en-us/eula). It starts an offline-mode Paper server bound to `127.0.0.1:25577`. Do not copy fixture settings to production servers.
+Use a disposable checkout. The harness creates or resets its owned `run/` and `jrei-control/` directories under both `integration/server/` and `integration/client/` and automatically writes `eula.txt` with `eula=true` for the test server. Run it only if you accept the [Minecraft EULA](https://www.minecraft.net/en-us/eula). It starts an offline-mode Paper server bound to `127.0.0.1:25577`. Do not copy fixture settings to production servers.
 
 ```sh
-python3 scripts/smoke.py
+LOOTPROXY_SMOKE_PROFILE=minimal python3 scripts/smoke.py
+LOOTPROXY_SMOKE_PROFILE=jrei python3 scripts/smoke.py
 ```
 
 The harness launches the [pinned Paper 26.3 build 272](scripts/runtime-dependencies.json) with Java 25 and starts a Fabric client with the original ALI/ACI mods. It checks representative vanilla and datapack loot and villager trades through the original JEI index, including weighted and nested drops, quantities and stale entries. See the [integration coverage matrix](docs/integration-coverage.md) for the exact cases and limitations.

@@ -33,7 +33,7 @@ final class AliFrames {
             input.add(chunk.data());
         }
 
-        // ALI uses 32 KiB chunks; Paper plugin messages need smaller payloads.
+        // Keep the tested 24 KiB data budget per frame. Paper 272 allows 1 MiB outbound.
         var chunks = ChunkSplitter.split(input, CHUNK_SIZE, MAX_BYTES);
         var frames = new ArrayList<Frame>(chunks.size() + 2);
         frames.add(new Frame(START, encode(StartMessage.CODEC, new StartMessage(chunks.size()), registry)));

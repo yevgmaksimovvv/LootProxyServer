@@ -85,7 +85,9 @@ def notes(repo, tag, entry, assets):
 
 [Installation and dependencies]({url}#installation) · [Scope and limitations]({url}#scope)
 
-Verify the downloaded JARs against `SHA256SUMS` with `sha256sum -c SHA256SUMS`
+Download all four JARs, `release-manifest.json`, `Architectury-MIT.txt` and
+`SHA256SUMS`. [Verify the exact Fabric pair](https://github.com/{repo}/blob/{tag}/docs/distribution.md).
+Check the downloaded files against `SHA256SUMS` with `sha256sum -c SHA256SUMS`
 or `shasum -a 256 -c SHA256SUMS` on macOS before starting the game.
 
 ### Server

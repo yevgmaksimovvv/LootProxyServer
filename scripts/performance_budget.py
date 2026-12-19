@@ -4,7 +4,7 @@ import json
 import math
 import re
 
-from performance_evaluator import positive_integer
+from performance_evaluator import finalize_pair, invalid_pair, positive_integer, split_evaluation
 from performance_measurements import MEASUREMENT_SCHEMA, reload_check
 from performance_replay import EVIDENCE_SCHEMA, PAIRED_FILES, PAIRED_TRIALS, require_same
 from runtime_inputs import load_dependencies
@@ -20,6 +20,7 @@ CONTROLLER_WORKFLOW = ".github/workflows/reference.yml"
 METRIC_NAMES = {"startup_ready_ms", "reload_ready_ms", "steady_p95_mspt", "steady_tps_loss",
                 "post_gc_heap_bytes", "post_gc_rss_kib", "common_peak_rss_kib"}
 LEGACY_METRICS = METRIC_NAMES - {"common_peak_rss_kib"} | {"peak_rss_kib"}
+VALIDATION_ERRORS = (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError)
 
 
 def identity(env):
@@ -182,7 +183,7 @@ def validate_budget(budget, runner, image, candidate=None, *, controller_sha=Non
     profile = budget["profiles"][0]
     machine = profile["identity"]
     if controller_sha is None and approved_host_cpu is not None:
-        raise ValueError("Host attestations are restricted to private reference collection")
+        raise ValueError("Host attestations require a private reference controller")
     verify_identity(machine, runner, image, approved_host_cpu=approved_host_cpu)
     thresholds = limits(profile)
     seen_samples = set()
@@ -191,7 +192,7 @@ def validate_budget(budget, runner, image, candidate=None, *, controller_sha=Non
         digest = ref.pop("reference_sha256")
         if candidate == ref["candidate"]:
             raise ValueError("Candidate cannot calibrate itself")
-        # Only the explicit offline reference builder supplies a private controller pin.
+        # Public certification never supplies a private reference controller pin.
         if controller_sha is None and ("workflow_sha" in ref or "source" in ref):
             raise ValueError("Private references cannot certify a candidate")
         expected = provenance(ref["repository"], ref["run_id"], ref["run_attempt"],
@@ -229,31 +230,82 @@ def apply_budget(result, env, budget):
             return {**result, "status": "uncalibrated", "reason": "Legacy lifetime RSS budget"}
         profile = budget["profiles"][0]
         thresholds = validate_budget(budget, budget["runner_name"], profile["identity"]["runner_image"])
-        try:
-            actual = controlled_identity(env)
-        except (KeyError, TypeError, IndexError, AttributeError, ValueError):
-            return {**result, "status": "uncalibrated", "reason": "Missing comparable runner identity"}
-        try:
-            require_same(actual, profile["identity"], "Candidate machine or workload")
-        except ValueError:
-            return {**result, "status": "uncalibrated", "reason": "No matching historical runner identity",
-                    "runner_identity": actual}
-        if any(env["candidate"] == r["candidate"] or env.get("run_id") == str(r["run_id"])
-               for r in profile["references"]):
-            return {**result, "status": "uncalibrated", "reason": "Candidate cannot calibrate itself"}
-        if result.get("measurement_schema") != MEASUREMENT_SCHEMA or set(result["paired"]) != METRIC_NAMES:
-            raise ValueError("Missing paired measurements")
-        noise = [name for name, row in result["paired"].items()
-                 if finite(row["baseline_range"]) > thresholds[name]["baseline_range_limit"]]
-        regressions = [name for name, row in result["paired"].items()
-                       if finite(row["median_delta"]) > thresholds[name]["median_delta_limit"]]
-        evidence = {**result, "runner_identity": actual, "budget_schema": budget["schema"],
-                    "historical_runs": [r["run_id"] for r in profile["references"]],
-                    "thresholds": thresholds, "noisy_metrics": noise, "regression_metrics": regressions}
-        if noise or "Baseline exhausted" in result["reason"]:
-            return {**evidence, "status": "noisy", "reason": "Baseline variability exceeds historical allowance"}
-        if regressions:
-            return {**evidence, "status": "regression", "reason": "Paired overhead exceeds historical allowance"}
-        return {**evidence, "status": "pass", "reason": "Operational and calibrated paired limits satisfied"}
-    except (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError) as error:
+        return {**result, **_statistics(result, env, budget, thresholds)}
+    except VALIDATION_ERRORS as error:
         return {**result, "status": "invalid", "reason": str(error)}
+
+
+def _statistics(result, env, budget, thresholds, *, host_cpu=None):
+    """Use the same diagnostics, limits and decision order for both paths."""
+    profile = budget["profiles"][0]
+    try:
+        actual = controlled_identity(env)
+    except (KeyError, TypeError, IndexError, AttributeError, ValueError):
+        return {"status": "uncalibrated", "reason": "Missing comparable runner identity"}
+    if host_cpu is not None and actual["architecture"] == "aarch64" and actual["cpu_model"] == "-":
+        actual.update(cpu_model_source="owner-attested-host", lscpu_cpu_model="-", cpu_model=host_cpu)
+    try:
+        require_same(actual, profile["identity"], "Candidate machine or workload")
+    except ValueError:
+        return {"status": "uncalibrated", "reason": "No matching historical runner identity",
+                "runner_identity": actual}
+    if any(env["candidate"] == r["candidate"] or env.get("run_id") == str(r["run_id"])
+           for r in profile["references"]):
+        return {"status": "uncalibrated", "reason": "Candidate cannot calibrate itself"}
+    if result.get("measurement_schema") != MEASUREMENT_SCHEMA or set(result["paired"]) != METRIC_NAMES:
+        raise ValueError("Missing paired measurements")
+    noise = [name for name, row in result["paired"].items()
+             if finite(row["baseline_range"]) > thresholds[name]["baseline_range_limit"]]
+    regressions = [name for name, row in result["paired"].items()
+                   if finite(row["median_delta"]) > thresholds[name]["median_delta_limit"]]
+    evidence = {"runner_identity": actual, "budget_schema": budget["schema"],
+                "historical_runs": [r["run_id"] for r in profile["references"]],
+                "thresholds": thresholds, "noisy_metrics": noise, "regression_metrics": regressions}
+    if noise or "Baseline exhausted" in result["reason"]:
+        return {**evidence, "status": "noisy", "reason": "Baseline variability exceeds historical allowance"}
+    if regressions:
+        return {**evidence, "status": "regression", "reason": "Paired overhead exceeds historical allowance"}
+    return {**evidence, "status": "pass", "reason": "Operational and calibrated paired limits satisfied"}
+
+
+def _private_limits(budget, runner, image, candidate, reference_controller, host_cpu):
+    if (candidate == reference_controller or
+            not all(isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha)
+                    for sha in (candidate, reference_controller))):
+        raise ValueError("Expected distinct private reference controller and public candidate SHAs")
+    return validate_budget(budget, runner, image, candidate, controller_sha=reference_controller,
+                           approved_host_cpu=host_cpu)
+
+
+def private_preflight(budget, *, runner, image, candidate, reference_controller, host_cpu):
+    """Validate an independently reviewed private budget for a non-publishing dry run."""
+    try:
+        _private_limits(budget, runner, image, candidate, reference_controller, host_cpu)
+    except VALIDATION_ERRORS as error:
+        raise ValueError(f"Private dry run unavailable: {error}") from error
+    return budget
+
+
+def apply_private_budget(result, env, budget, *, runner, image, candidate, reference_controller, host_cpu):
+    """Calibrate a fresh replay_evaluation without granting public certification authority."""
+    try:
+        operational = result["operational"]
+        if operational["status"] not in {"pass", "fail", "invalid"} or not isinstance(operational["reason"], str):
+            raise ValueError("Invalid operational outcome")
+    except VALIDATION_ERRORS:
+        return invalid_pair("Missing or invalid operational evidence", candidate)
+    if operational["status"] == "invalid":
+        return split_evaluation(result, env)
+    try:
+        thresholds = _private_limits(budget, runner, image, candidate, reference_controller, host_cpu)
+        require_same(result, split_evaluation(result, env), "Uncalibrated paired replay")
+        if (result["candidate"] != candidate or env["candidate"] != candidate or env["checkout"] != candidate
+                or env["concurrency"] is not None or result["harness"]["status"] != "pass"):
+            raise ValueError("Expected the uncalibrated paired replay for this candidate")
+        if (not all(re.fullmatch(r"[1-9][0-9]*", env[field]) for field in ("run_id", "run_attempt"))
+                or any(env["run_id"] == str(r["run_id"]) for r in budget["profiles"][0]["references"])):
+            raise ValueError("Expected a candidate run independent of the references")
+        statistical = _statistics(result, env, budget, thresholds, host_cpu=host_cpu)
+    except VALIDATION_ERRORS as error:
+        statistical = {"status": "invalid", "reason": str(error)}
+    return finalize_pair({**result, "statistical": statistical})

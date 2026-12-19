@@ -32,7 +32,8 @@ HOST_CPU = "Apple M-series"
 
 def move_clock(record, offset):
     stamps = {"started_ms", "ended_ms", "process_start_ms", "event_ms", "publication_ms", "gc_start_ms",
-              "scheduled_send_ms", "observed_ms", "first_send_ms", "last_send_ms", "complete_ms",
+              "arm_token", "release_ms", "scheduled_send_ms", "observed_ms", "first_send_ms",
+              "last_send_ms", "complete_ms",
               "data_observed_ms", "command_ms", "first_tick_ms", "end_ms"}
     if isinstance(record, list):
         return [move_clock(item, offset) for item in record]
@@ -42,6 +43,8 @@ def move_clock(record, offset):
     for key, value in record.items():
         if value is not None and key in stamps:
             shifted[key] = value + offset
+        elif key == "armed_ms":
+            shifted[key] = {name: stamp + offset for name, stamp in value.items()}
         elif value is not None and key.endswith("_bounds_ms"):
             shifted[key] = [stamp + offset for stamp in value]
         elif key == "sends":

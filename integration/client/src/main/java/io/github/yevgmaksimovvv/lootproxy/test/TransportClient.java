@@ -26,6 +26,7 @@ final class TransportClient extends ChannelDuplexHandler {
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger("lootproxy-smoke");
     private final String phase;
     private MessageDigest digest;
+    private String payloadHash;
     private int chunks, index, attempts;
     private long started;
 
@@ -65,9 +66,16 @@ final class TransportClient extends ChannelDuplexHandler {
                 check(digest != null && chunk.index() == index && index < chunks && chunk.data().length <= 24 * 1024);
                 index++;
                 digest.update(chunk.data());
+                // DataReceiver can complete synchronously when this chunk is forwarded, before DONE.
+                if (index == chunks) {
+                    payloadHash = HexFormat.of().formatHex(digest.digest());
+                    LOG.info("TRANSPORT {} CHUNK {} sha256={}", phase, index, payloadHash);
+                } else {
+                    LOG.info("TRANSPORT {} CHUNK {}", phase, index);
+                }
             } else if (packet.payload() instanceof DoneMessage) {
                 check(digest != null && index == chunks);
-                LOG.info("TRANSPORT {} DONE {} elapsedMs={}", phase, HexFormat.of().formatHex(digest.digest()), elapsed());
+                LOG.info("TRANSPORT {} DONE {} elapsedMs={}", phase, payloadHash, elapsed());
                 digest = null;
             }
         }

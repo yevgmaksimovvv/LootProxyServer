@@ -4,6 +4,10 @@ import unittest
 from transport import evaluate
 
 
+def chunks(phase, count, digest):
+    return "\n".join(f"TRANSPORT {phase} CHUNK {i}" for i in range(1, count + 1)) + f" sha256={digest}"
+
+
 class TransportEvidenceTest(unittest.TestCase):
     def setUp(self):
         self.phase = "transport-ordinary-gap"
@@ -17,8 +21,9 @@ TRANSPORT {self.phase} SNAPSHOT {'b'*64} chunks=4 generation=2 depth=1 retries=0
 TRANSPORT {self.phase} QUIT generation=2 depth=0 retries=0"""
         self.fabric = f"""TRANSPORT {self.phase} REQUEST 1 elapsedMs=0
 TRANSPORT {self.phase} START 3 elapsedMs=370
-TRANSPORT {self.phase} DONE {self.digest} elapsedMs=910
-TRANSPORT {self.phase} ACI {self.digest}"""
+{chunks(self.phase, 3, self.digest)}
+TRANSPORT {self.phase} ACI {self.digest}
+TRANSPORT {self.phase} DONE {self.digest} elapsedMs=910"""
 
     def test_request_inside_reload_keeps_its_generation(self):
         row = evaluate(self.phase, self.paper, self.fabric)
@@ -49,6 +54,7 @@ TRANSPORT {phase} QUIT generation=5 depth=0 retries=1"""
 [ali] Timeout while waiting for server data!
 TRANSPORT {phase} REQUEST 2 elapsedMs=30002
 TRANSPORT {phase} START 12 elapsedMs=30051
+{chunks(phase, 12, self.digest)}
 TRANSPORT {phase} DONE {self.digest} elapsedMs=30202
 TRANSPORT {phase} ACI {self.digest}"""
         row = evaluate(phase, paper, fabric)
@@ -81,5 +87,31 @@ TRANSPORT {phase} QUIT generation=2 depth=0 retries=1"""
         stale = self.fabric.replace(self.phase, phase)
         with self.assertRaises(ValueError):
             evaluate(phase, paper, stale)
-        fresh = stale.replace(self.digest, "b" * 64).replace("START 3", "START 4")
+        fresh = stale.replace(chunks(phase, 3, self.digest), chunks(phase, 4, self.digest))
+        fresh = fresh.replace(self.digest, "b" * 64).replace("START 3", "START 4")
         self.assertEqual(evaluate(phase, paper, fresh)["generation"], 2)
+
+    def test_disconnect_before_done_requires_exactly_one_matching_aci_for_complete_payload(self):
+        phase = "transport-ordinary-disconnect"
+        paper = f"""TRANSPORT  SNAPSHOT {self.digest} chunks=3 generation=1 depth=0 retries=0
+TRANSPORT {phase} ACCEPT 1 elapsedMs=0 generation=1 depth=1 retries=1
+TRANSPORT {phase} IN_FLIGHT generation=1 depth=1 retries=1
+TRANSPORT {phase} QUIT generation=1 depth=0 retries=1"""
+        request = f"""[21:15:00] TRANSPORT {phase} REQUEST 1 elapsedMs=0
+[21:15:00] TRANSPORT {phase} START 3 elapsedMs=5
+"""
+        partial = request + f"TRANSPORT {phase} CHUNK 1\nTRANSPORT {phase} CHUNK 2\n"
+        complete = partial + f"TRANSPORT {phase} CHUNK 3 sha256={self.digest}\n"
+        aci = f"TRANSPORT {phase} ACI {self.digest}\n"
+        wrong = aci.replace(self.digest, "b" * 64)
+        for trace in (request + wrong, partial + aci, complete, complete + wrong,
+                      complete + aci + aci, complete + aci + wrong,
+                      complete.replace(self.digest, "b" * 64) + aci, partial + aci + complete[len(partial):]):
+            with self.subTest(trace=trace), self.assertRaises(ValueError):
+                evaluate(phase, paper, trace)
+        row = evaluate(phase, paper, complete + aci + f"TRANSPORT {phase} LEFT")
+        self.assertEqual((row["received_chunks"], row["sha256"]), (3, self.digest))
+        self.assertNotIn("complete_ms", row)
+        row = evaluate(phase, paper, partial)
+        self.assertEqual(row["received_chunks"], 2)
+        self.assertNotIn("sha256", row)

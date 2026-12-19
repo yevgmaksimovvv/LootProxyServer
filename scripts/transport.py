@@ -69,16 +69,26 @@ def evaluate(phase, paper, fabric):
             require(one("START ", fabric).start() < one("TAGS ", fabric).start(), "Reload overtook START")
     else:
         require(int(quit_event[1]) == generation, "Unexpected publication")
+    start = one(r"START (\d+) elapsedMs=(\d+)", fabric)
+    require(requests[0].start() < start.start() and start[1] == snapshot[2], "Bad frame order or count")
+    chunks = list(re.finditer(re.escape(prefix) + r"CHUNK (\d+)\b(?: sha256=(\S+))?", fabric))
+    row["received_chunks"] = len(chunks)
+    require(0 < len(chunks) <= row["chunks"] and start.start() < chunks[0].start()
+            and all(int(chunk[1]) == i for i, chunk in enumerate(chunks, 1)), "Missing or out-of-order chunks")
+    complete = len(chunks) == row["chunks"]
+    # ACI resolves its promise on the last chunk even when the connection closes before DONE.
+    require(len(re.findall(re.escape(prefix) + r"ACI\b", fabric)) == int(complete), "Unexpected ACI count")
+    if complete:
+        aci = one(r"ACI (\S+)", fabric)
+        require(chunks[-1].start() < aci.start() and snapshot[1] == chunks[-1][2] == aci[1],
+                f"{phase}: publication, client or ACI digest mismatch")
+        row["sha256"] = aci[1]
     if mode == "disconnect":
-        require(one(r"START (\d+) ", fabric)[1] == snapshot[2], "Interrupted stream had wrong size")
         require(prefix + "DONE " not in fabric, "Interrupted transfer completed")
         return row
-    start = one(r"START (\d+) elapsedMs=(\d+)", fabric)
     done = one(rf"DONE ({HASH}) elapsedMs=(\d+)", fabric)
-    aci = one(rf"ACI ({HASH})", fabric)
-    require(requests[0].start() < start.start() < done.start() and start[1] == snapshot[2], "Bad frame order or count")
-    require(snapshot[1] == done[1] == aci[1], f"{phase}: publication, client or ACI digest mismatch")
-    row.update(first_attempt_ms=int(done[2]), complete_ms=int(done[2]), sha256=done[1])
+    require(complete and chunks[-1].start() < done.start() and done[1] == snapshot[1], "Invalid DONE")
+    row.update(first_attempt_ms=int(done[2]), complete_ms=int(done[2]))
     if retry:
         removed = one("CHANNEL_REMOVED ")
         restored = one(r"CHANNEL_RESTORED generation=\d+ depth=0 retries=0")

@@ -11,6 +11,10 @@ from runtime_inputs import load_dependencies
 
 REPOSITORY_ID = "1482597314"
 WORKFLOW = ".github/workflows/performance-reference.yml@refs/heads/main"
+PUBLIC_REPOSITORY = "yevgmaksimovvv/LootProxyServer"
+CONTROLLER_REPOSITORY = PUBLIC_REPOSITORY + "-cert"
+CONTROLLER_ID = "1503458288"
+CONTROLLER_WORKFLOW = ".github/workflows/reference.yml"
 
 
 METRIC_NAMES = {"startup_ready_ms", "reload_ready_ms", "steady_p95_mspt", "steady_tps_loss",
@@ -106,7 +110,7 @@ def require_label(value, name):
         raise ValueError(f"Missing approved {name}")
 
 
-def verify_identity(machine, runner, image):
+def verify_identity(machine, runner, image, *, approved_host_cpu=None):
     # Import the paired harness constants only after evaluator/budget initialization.
     from performance import EXTRA_TABLES, JAVA_FLAGS, SEED, STEADY_SECONDS, TRIALS
 
@@ -117,7 +121,7 @@ def verify_identity(machine, runner, image):
     ram = positive_integer(machine["ram_kib"], "RAM")
     positive_integer(machine["cpu_count"], "CPU count")
     for key in ("cpu_model", "architecture"):
-        if not isinstance(machine[key], str) or machine[key].strip().lower() in {"", "unknown", "local"}:
+        if not isinstance(machine[key], str) or machine[key].strip().lower() in {"", "-", "unknown", "local", "n/a"}:
             raise ValueError(f"Missing controlled {key}")
     if not re.fullmatch(rf"Temurin-{build['java']}(?:\.[0-9]+)*\+[0-9]+", machine["java_version"]):
         raise ValueError("Invalid controlled JVM")
@@ -141,28 +145,45 @@ def verify_identity(machine, runner, image):
                 "mezz_config": mods["mezz"]["filename"].removeprefix(f"mezz_config-{mc}-fabric-").removesuffix(".jar"),
                 "jrei_proxy": mods["jrei"]["filename"].removeprefix("jreiproxyserver-").removesuffix(".jar"),
                 **{k: build[k] for k in ("ali", "aci", "fabric_loader", "fabric_api")}}
+    if approved_host_cpu is not None:
+        if (machine["architecture"] != "aarch64" or machine["cpu_model"] != approved_host_cpu
+                or approved_host_cpu.strip() != approved_host_cpu or not approved_host_cpu.isprintable()):
+            raise ValueError("Invalid owner-attested ARM host CPU")
+        expected.update(cpu_model_source="owner-attested-host", lscpu_cpu_model="-")
     variable = {"cpu_count", "cpu_model", "architecture", "ram_kib", "java_version", "fixture_sha256"}
     require_same({key: value for key, value in machine.items() if key not in variable},
                  expected, "Controlled machine or trial design")
 
 
-def provenance(repository, run_id, attempt):
-    if not re.fullmatch(r"[a-zA-Z0-9-]+/LootProxyServer", repository):
-        raise ValueError("Invalid reference repository")
+def provenance(repository, run_id, attempt, *, controller_sha=None, candidate=None):
     positive_integer(run_id, "workflow run")
     positive_integer(attempt, "workflow attempt")
-    return {"repository_id": REPOSITORY_ID, "workflow_ref": f"{repository}/{WORKFLOW}",
-            "run_url": f"https://github.com/{repository}/actions/runs/{run_id}/attempts/{attempt}"}
+    run_url = f"https://github.com/{repository}/actions/runs/{run_id}/attempts/{attempt}"
+    if controller_sha is None:
+        if not re.fullmatch(r"[a-zA-Z0-9-]+/LootProxyServer", repository):
+            raise ValueError("Invalid reference repository")
+        return {"repository_id": REPOSITORY_ID, "workflow_ref": f"{repository}/{WORKFLOW}",
+                "run_url": run_url}
+    if (repository != CONTROLLER_REPOSITORY or controller_sha == candidate
+            or not all(isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha)
+                       for sha in (controller_sha, candidate))):
+        raise ValueError("Invalid private controller or public checkout")
+    return {"repository_id": CONTROLLER_ID, "workflow_sha": controller_sha, "run_url": run_url,
+            "workflow_ref": f"{repository}/{CONTROLLER_WORKFLOW}@refs/heads/main",
+            "source": {"repository": PUBLIC_REPOSITORY, "repository_id": REPOSITORY_ID,
+                       "ref": "refs/heads/main", "sha": candidate}}
 
 
-def validate_budget(budget, runner, image, candidate=None):
+def validate_budget(budget, runner, image, candidate=None, *, controller_sha=None, approved_host_cpu=None):
     """Check reviewed provenance, pinned design and reference independence before calibration."""
     if (type(budget["schema"]) is not int or budget["schema"] != 1 or budget["runner_name"] != runner
             or not isinstance(budget["profiles"], list) or len(budget["profiles"]) != 1):
         raise ValueError("Expected one reviewed machine profile for the approved runner and image")
     profile = budget["profiles"][0]
     machine = profile["identity"]
-    verify_identity(machine, runner, image)
+    if controller_sha is None and approved_host_cpu is not None:
+        raise ValueError("Host attestations are restricted to private reference collection")
+    verify_identity(machine, runner, image, approved_host_cpu=approved_host_cpu)
     thresholds = limits(profile)
     seen_samples = set()
     for entry in profile["references"]:
@@ -170,7 +191,11 @@ def validate_budget(budget, runner, image, candidate=None):
         digest = ref.pop("reference_sha256")
         if candidate == ref["candidate"]:
             raise ValueError("Candidate cannot calibrate itself")
-        expected = provenance(ref["repository"], ref["run_id"], ref["run_attempt"])
+        # Only the explicit offline reference builder supplies a private controller pin.
+        if controller_sha is None and ("workflow_sha" in ref or "source" in ref):
+            raise ValueError("Private references cannot certify a candidate")
+        expected = provenance(ref["repository"], ref["run_id"], ref["run_attempt"],
+                              controller_sha=controller_sha, candidate=ref["candidate"])
         require_same({key: ref[key] for key in expected}, expected, "Reference workflow")
         hashes = ref["evidence_sha256"]
         if (set(hashes) != set(PAIRED_FILES) or

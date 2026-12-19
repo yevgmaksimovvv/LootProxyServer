@@ -38,4 +38,22 @@ Retain the sample count, last common current RSS, first post-GC current RSS and 
 - **Reload diagnostics** flag each maximum above 1,000 ms, including baseline. Review every exceedance separately before controlled calibration. This engineering target is independent of steady p95 and has no certification authority.
 - **Statistical checks** are diagnostic on hosted CI. Controlled certification additionally requires a calibrated PASS. No old profile is automatically converted.
 
-To reproduce the numeric fixtures and deadline checks from the repository root, run `python3.11 -m unittest discover -s scripts -p 'test_*.py'`. For a recorded run, use the phase markers, bounds and raw TSV files with the reductions above. The original [audit run](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49568179736) predates the new completion markers and cannot certify this schema.
+### Paired certification evidence
+
+Certificate schema 2 binds paired evidence schema 1 to the candidate, workflow run and attempt, approved runner, reviewed budget digest and verified build manifest digest. The `statistical-certificate` Actions artifact contains `certificate.json`, `environment.json`, `paper-build.json`, `phases.json`, `harness-exit-code.txt`, `trials.json`, `network.json` and `evaluation.json`, plus a tick TSV and an RSS TSV for each of the six counterbalanced trials. The 19 inputs have individual SHA-256 digests. The release step retrieves the artifact from its own trusted run and verifies it again. The release uploads the verified distribution files. Replay evidence stays in Actions artifacts.
+
+Replay checks the full journal from setup and warm-up through all trials, the last enabled trial's two-client stages, report and final cleanup. It checks nesting and phase order while accepting either order of client completions within a wave. It derives windows from phase markers and reconstructs per-client transfer durations from send and receipt observations. It uses the original evaluator on the reconstructed trials and checks that every stored trial, transfer and evaluation agrees. Duplicate JSON fields, duplicate or out-of-order samples, count mismatches, missing required samples or observations and extra files in the certificate artifact invalidate verification. RSS sampling is periodic with scheduler jitter. An observed gap in RSS alone cannot identify how many samples were taken.
+
+The offline verifier verifies the downloaded build tree and evidence without publishing:
+
+```sh
+python3.11 scripts/performance_certification.py verify \
+  --root "$BUILD_TREE" --evidence "$EVIDENCE_DIR" \
+  --budget docs/performance-certification-budget.json \
+  --candidate "$CANDIDATE_SHA" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" \
+  --approved-runner "$APPROVED_RUNNER"
+```
+
+Use the candidate checkout and its reviewed budget. An attempt change requires fresh evidence for that attempt. Reference collection can reuse the raw paired measurements without passing a budget to `replay_evaluation`. Reference provenance and a reviewed compatible budget are separate requirements for a future controlled PASS.
+
+Run the deterministic collector/replay fixture with `python3.11 -m unittest discover -s scripts -p 'test_performance_certification.py' -v`. The original [audit run](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/49568179736) predates the new completion markers.

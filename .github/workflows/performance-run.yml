@@ -203,7 +203,7 @@ jobs:
           ACTUAL_RUNNER: ${{ runner.name }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          python3 scripts/performance_certification.py create --candidate "$CANDIDATE_SHA" --approved-runner "$APPROVED_RUNNER" --runner-name "$ACTUAL_RUNNER" --runner-environment "$RUNNER_ENVIRONMENT" --run-id "$GITHUB_RUN_ID"
+          python3 scripts/performance_certification.py create --candidate "$CANDIDATE_SHA" --approved-runner "$APPROVED_RUNNER" --runner-name "$ACTUAL_RUNNER" --runner-environment "$RUNNER_ENVIRONMENT" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
 
       - name: Upload release certification
         if: inputs.certify
@@ -219,6 +219,8 @@ jobs:
             performance-results/paper-build.json
             performance-results/phases.json
             performance-results/harness-exit-code.txt
+            performance-results/pair-*-ticks.tsv
+            performance-results/pair-*-rss.tsv
           if-no-files-found: error
 
       - name: Upload performance evidence

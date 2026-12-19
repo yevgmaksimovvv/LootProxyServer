@@ -21,12 +21,14 @@ OUT = ROOT / "performance-results"
 WORK = ROOT / "performance-work"
 from integration_fixture import prepare_fixture, reset_owned_directory, signal_file
 from client_runtime import BENCHMARK_USERNAME, benchmark_command, load_benchmark_runtime
+from ci_artifact import sha256
 from benchmark_wave import WaveFailure, wait_wave, stop_groups
 from concurrency_evaluator import evaluate_concurrency
 from performance_evidence import PhaseEvidence, directory_bytes
 from performance_measurements import (MEASUREMENT_SCHEMA, RSS_PADDING_MS, memory_metrics,
                                       paired_metric, read_rss, read_ticks, reload_check, reload_metrics, window)
 from performance_diagnostics import DeadlineExceeded, Diagnostics, WorkDeadline, write_json
+from performance_replay import EVIDENCE_SCHEMA
 
 JAVA_FLAGS = ["-Xms1g", "-Xmx3g", "-Dlootproxy.benchmark=true", "-Ddisable.watchdog=true"]
 TRIALS = 3
@@ -125,6 +127,7 @@ def await_log(process, log, pattern, seconds=120, offset=0, *, deadline=None):
 
 def await_clients(record, waits, pattern, seconds, *, deadline=None, observed=None):
     record["expected_clients"] = [name for name, *_ in waits]
+    record["pattern"] = pattern
     record["completed"] = {}
     journal.flush()
     started = time.monotonic()
@@ -345,8 +348,7 @@ def transfers(clients, label, server_log, ready_since):
                 "client": name, "first_send_ms": int(sends[0][0]),
                 "last_send_ms": int(a), "complete_ms": int(b), "data_observed_ms": int(observed_ms),
                 "attempts": int(attempts), "bytes": int(size), "sha256": digest,
-                "decoded_loot_entries": int(entries), "sends": sends,
-                "completion_seconds": (int(b) - int(sends[0][0])) / 1000}
+                "decoded_loot_entries": int(entries), "sends": sends}
 
         waits = [(project.name, proc, log, offset)
                  for (proc, log, project), offset in zip(clients, offsets)]
@@ -354,7 +356,10 @@ def transfers(clients, label, server_log, ready_since):
         # three 30s attempts, and diagnostic/decoding margin.
         completed = await_clients(record, waits, COMPLETE, 110, observed=observed, deadline=deadline)
         measurements = [completed[project.name] for _, _, project in clients]
-    requests = re.findall(r"PERF REQUEST (\S+) (\d+)", server_log.read_bytes()[server_offset:].decode(errors="replace"))
+        requests = re.findall(r"PERF REQUEST (\S+) (\d+)", server_log.read_bytes()[server_offset:].decode(errors="replace"))
+        record["server_requests"] = requests
+    measurements = [{**row, "completion_seconds": (row["complete_ms"] - row["first_send_ms"]) / 1000}
+                    for row in measurements]
     if len(set(m["sha256"] for m in measurements)) != 1:
         raise RuntimeError("Clients received different snapshots")
     if len(set(name for name, _ in requests)) != len(clients):
@@ -398,9 +403,10 @@ def run_trial(template, label, enabled, with_clients=False):
     phases = {}
     with measurement_evidence(event, monitor, directory / "performance-ticks.tsv",
                               OUT / (label + "-ticks.tsv")):
-        with journal.phase("paper-startup", trial=label, enabled=enabled) as record:
+        with journal.phase("paper-startup", trial=label, enabled=enabled) as record_startup:
             startup, version, snapshot, ready = wait_ready(proc, log, enabled)
-            record.update(event_ms=startup, publication_ms=ready, snapshot_bytes_chunks_ms=snapshot, paper=version)
+            record_startup.update(event_ms=startup, publication_ms=ready, snapshot_bytes_chunks_ms=snapshot,
+                                  paper=version)
         with journal.phase("steady", trial=label) as record:
             time.sleep(5)
             start = now()
@@ -433,25 +439,8 @@ def run_trial(template, label, enabled, with_clients=False):
             stop(proc, server=True)
     ticks = read_ticks(OUT / (label + "-ticks.tsv"))
     rss = read_rss(rss_path)
-    first_tick = next(row[0] for row in ticks if row[0] >= startup)
-    reload, sample = measured_reload(ticks, rss, reload_record)
-    reload_start = reload["command_ms"]
-    gc_start, common_end = gc["gc_start_ms"], gc["ended_ms"]
-    memory = memory_metrics(rss, started, gc_start, common_end, launch_ms, cleanup["started_ms"])
-    gc_heap = next(row[3] for row in ticks if gc_start <= row[0] < common_end)
-    windows = {name: window(ticks, rss, *times, rss_padding=RSS_PADDING_MS if "transfer" in name else 0)
-               for name, times in phases.items()}
-    windows["reload"] = sample
-    metrics = {"measurement_schema": MEASUREMENT_SCHEMA, "trial": label, "enabled": enabled, "paper": version,
-               "startup_event_ms": startup - started, "startup_first_tick_ms": first_tick - started,
-               "startup_ready_ms": (ready or first_tick) - started,
-               "snapshot_startup_bytes_chunks_ms": snapshot, "reload": reload,
-               "reload_event_ms": reload["event_ms"] - reload_start,
-               "reload_first_tick_ms": reload["first_tick_ms"] - reload_start,
-               "reload_ready_ms": (reload["publication_ms"] or reload["first_tick_ms"]) - reload_start,
-               "post_gc_used_heap_bytes": gc_heap, **memory,
-               "sampled_peak_heap_bytes": max(r[3] for r in ticks),
-               "snapshot_reload_bytes_chunks_ms": reloaded, "windows": windows}
+    metrics = collect_trial(label, enabled, ticks, rss, started, record_startup, reload_record,
+                            gc, launch_ms, cleanup, phases)
     results.append(metrics)
     save("trials.json", results)
     print(json.dumps(metrics), flush=True)
@@ -464,6 +453,32 @@ def run_trial(template, label, enabled, with_clients=False):
         for group in network.values():
             if any(client["bytes"] != reloaded[0] for client in group["clients"]):
                 raise RuntimeError("Received size differs from published snapshot")
+    return {"ticks": len(ticks), "rss": len(rss)}
+
+
+def collect_trial(label, enabled, ticks, rss, started, startup_record, reload_record,
+                  gc, launch_ms, cleanup, phases):
+    startup, version, snapshot, ready = (startup_record[key] for key in
+        ("event_ms", "paper", "snapshot_bytes_chunks_ms", "publication_ms"))
+    first_tick = next(row[0] for row in ticks if row[0] >= startup)
+    reload, sample = measured_reload(ticks, rss, reload_record)
+    reload_start = reload["command_ms"]
+    gc_start, common_end = gc["gc_start_ms"], gc["ended_ms"]
+    memory = memory_metrics(rss, started, gc_start, common_end, launch_ms, cleanup["started_ms"])
+    gc_heap = next(row[3] for row in ticks if gc_start <= row[0] < common_end)
+    windows = {name: window(ticks, rss, *times, rss_padding=RSS_PADDING_MS if "transfer" in name else 0)
+               for name, times in phases.items()}
+    windows["reload"] = sample
+    return {"measurement_schema": MEASUREMENT_SCHEMA, "trial": label, "enabled": enabled, "paper": version,
+               "startup_event_ms": startup - started, "startup_first_tick_ms": first_tick - started,
+               "startup_ready_ms": (ready or first_tick) - started,
+               "snapshot_startup_bytes_chunks_ms": snapshot, "reload": reload,
+               "reload_event_ms": reload["event_ms"] - reload_start,
+               "reload_first_tick_ms": reload["first_tick_ms"] - reload_start,
+               "reload_ready_ms": (reload["publication_ms"] or reload["first_tick_ms"]) - reload_start,
+               "post_gc_used_heap_bytes": gc_heap, **memory,
+               "sampled_peak_heap_bytes": max(r[3] for r in ticks),
+               "snapshot_reload_bytes_chunks_ms": reload_record["snapshot_bytes_chunks_ms"], "windows": windows}
 
 
 def report():
@@ -680,6 +695,9 @@ def run_benchmark(args):
     environment = {"candidate": os.environ.get("LOOTPROXY_CANDIDATE_SHA") or build_manifest.get("candidate_sha") or output(["git", "rev-parse", "HEAD"]).strip(),
         "checkout": output(["git", "rev-parse", "HEAD"]).strip(),
         "upstream": build_manifest.get("upstream_revision") or output(["git", "-C", "upstream", "rev-parse", "HEAD"]).strip(),
+        "build_manifest_sha256": sha256(manifest_path) if build_manifest else None,
+        "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "runner_name": os.environ.get("RUNNER_NAME"), "runner_environment": os.environ.get("RUNNER_ENVIRONMENT"),
         **tool_versions(),
         "cpu": output(["lscpu"]), "memory": pathlib.Path("/proc/meminfo").read_text(),
         "runner_image": os.environ.get("ImageVersion", "local"),
@@ -689,6 +707,8 @@ def run_benchmark(args):
         "paper_build": 272, "tick_target": 20, "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
         "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3", "mezz_config": "0.7.1",
         "jrei_proxy": "26.3.1", "rss_sample_seconds": 0.2, "measurement_schema": MEASUREMENT_SCHEMA}
+    if args.concurrency is None:
+        environment["paired_evidence_schema"] = EVIDENCE_SCHEMA
     save("environment.json", environment)
     print("BENCHMARK ENVIRONMENT " + json.dumps(environment), flush=True)
     if args.concurrency:
@@ -700,8 +720,9 @@ def run_benchmark(args):
         # Counterbalance order to reduce systematic warm-cache bias.
         for enabled in ([False, True] if i % 2 == 0 else [True, False]):
             label = f"pair-{i+1}-{'enabled' if enabled else 'baseline'}"
-            with journal.phase("trial", trial=label, enabled=enabled):
-                run_trial(template, label, enabled, with_clients=(i == TRIALS - 1 and enabled))
+            with journal.phase("trial", trial=label, enabled=enabled) as trial:
+                trial["sample_counts"] = run_trial(template, label, enabled,
+                                                   with_clients=(i == TRIALS - 1 and enabled))
     with journal.phase("report"):
         report()
 

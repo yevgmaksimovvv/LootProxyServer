@@ -23,6 +23,10 @@ dependencyLocking {
 def upstream = rootProject.file(rootProject.findProperty('upstreamDir') ?: '../upstream')
 tasks.named('processResources') {
     from(rootProject.tasks.named('serverAliRules'))
+    from(rootProject.tasks.named('pairFingerprint')) {
+        into 'META-INF/lootproxy'
+        rename { 'agent.sha256' }
+    }
     from(new File(upstream, 'aci/common/src/main/resources/aci.accesswidener'))
     from(rootProject.file('../LICENSE'))
     from(new File(upstream, 'LICENSE')) { rename { 'LICENSE-AdvancedLootInfo' } }

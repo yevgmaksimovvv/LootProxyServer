@@ -1,3 +1,14 @@
+# Check the server pair at startup
+
+Look for `Detected Paper for Minecraft 26.3 build 272` in the server log. Build 272 is the tested target. Other builds of 26.3 are unverified and can start the bridge. A different Minecraft version disables it. Older servers may [reject the API version](https://docs.papermc.io/paper/dev/plugin-yml/#api-version) before the plugin runs.
+
+| Symptom | Recovery |
+| --- | --- |
+| The JVM stops before Paper starts with an agent load or ZIP error. | Check the working directory, path, filename and read permissions. A missing or corrupt agent, missing `Premain-Class` or uncaught `premain` error can [abort startup](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/package-summary.html) before the plugin can log anything. Restore the original agent JAR. |
+| The plugin reports an inactive agent, failed transformation, missing fingerprint or fingerprint mismatch. | Stop the server. Replace both JARs from the same build. Keep only one LootProxyNative in `plugins/` and one LootProxyAccess in `lib/`. Put `-javaagent:lib/LootProxyAccess-<version>.jar` before `-jar` in the Java 25 command, substituting the actual filename. Remove stale agent arguments and restart the entire JVM. |
+
+The plugin checks the pair before registering ALI channels. The fingerprint covers the release version, engine and Paper pins, access rules, agent sources and dependencies, and the enchantment adapter. Verify downloaded artifacts separately against the published checksums. After recovery, confirm `Native ALI snapshot ready` and inspect the status below.
+
 # Inspect the ALI snapshot
 
 Run `/lootproxy status` in the server console or as an operator. The read-only command requires `lootproxy.status`, granted to operators by default. Ordinary Fabric ALI clients need no permission to request loot. The command never lists players, resource IDs, loot contents or stack traces.

@@ -2,6 +2,7 @@ package io.github.yevgmaksimovvv.lootproxy.nativebridge;
 
 import com.yanny.ali.manager.PluginManager;
 import com.yanny.ali.network.RequestLootDataMessage;
+import io.papermc.paper.ServerBuildInfo;
 import io.papermc.paper.event.server.ServerResourcesReloadedEvent;
 import net.minecraft.core.registries.Registries;
 import org.bukkit.command.Command;
@@ -12,15 +13,15 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
-import java.util.List;
-import java.util.Set;
-import java.util.logging.Level;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.List;
+import java.util.logging.Level;
 
 /** Paper lifecycle and transport only; extraction and probability evaluation are upstream ALI. */
 public final class NativePlugin extends JavaPlugin implements Listener {
-    private static final String REQUEST = RequestLootDataMessage.TYPE.id().toString();
-    private static final Set<String> OUT = AliFrames.CHANNELS;
+    private String requestChannel;
     private final TransferQueue<AliFrames.Frame> transfers = new TransferQueue<>();
     private List<AliFrames.Frame> snapshot = List.of();
     private final SnapshotStatus status = new SnapshotStatus();
@@ -32,12 +33,25 @@ public final class NativePlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onEnable() {
-        if (!Boolean.getBoolean("lootproxy.ali.access.active") || System.getProperty("lootproxy.ali.access.failed") != null) {
-            getLogger().severe("Start Paper with the matching LootProxyAccess Java agent before enabling LootProxyNative.");
+        var build = ServerBuildInfo.buildInfo();
+        var number = build.buildNumber();
+        getLogger().info("Detected " + build.brandName() + " for Minecraft " + build.minecraftVersionId()
+                + " build " + (number.isPresent() ? number.getAsInt() : "unknown"));
+        String problem;
+        try (var stream = getResource("META-INF/lootproxy/plugin.sha256")) {
+            String expected = stream == null ? "" : new String(stream.readAllBytes(), StandardCharsets.US_ASCII);
+            problem = ServerCompatibility.problem(build.minecraftVersionId(), expected, System.getProperties());
+        } catch (IOException e) {
+            problem = "Cannot read the plugin fingerprint.";
+        }
+        if (problem != null) {
+            getLogger().severe(problem + " Install LootProxyNative and LootProxyAccess from the same build. "
+                    + "Start Paper with -javaagent:lib/LootProxyAccess-<version>.jar before -jar and fully restart the JVM.");
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
         try {
+            requestChannel = RequestLootDataMessage.TYPE.id().toString();
             Files.createDirectories(getDataFolder().toPath());
             PluginManager.getInstance().registerCommonEvent();
         } catch (Exception | LinkageError e) {
@@ -46,8 +60,8 @@ public final class NativePlugin extends JavaPlugin implements Listener {
             return;
         }
         var messenger = getServer().getMessenger();
-        OUT.forEach(channel -> messenger.registerOutgoingPluginChannel(this, channel));
-        messenger.registerIncomingPluginChannel(this, REQUEST, this::request);
+        AliFrames.CHANNELS.forEach(channel -> messenger.registerOutgoingPluginChannel(this, channel));
+        messenger.registerIncomingPluginChannel(this, requestChannel, this::request);
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTask(this, this::rebuild);
         getServer().getScheduler().runTaskTimer(this, this::sendTick, 1, 1);
@@ -90,15 +104,15 @@ public final class NativePlugin extends JavaPlugin implements Listener {
     }
 
     private void request(String channel, Player player, byte[] payload) {
-        if (!REQUEST.equals(channel) || payload.length != 0 || snapshot.isEmpty()
-                || !player.getListeningPluginChannels().containsAll(OUT)) return;
+        if (!channel.equals(requestChannel) || payload.length != 0 || snapshot.isEmpty()
+                || !player.getListeningPluginChannels().containsAll(AliFrames.CHANNELS)) return;
         transfers.request(player.getUniqueId(), snapshot, System.nanoTime());
     }
 
     private void sendTick() {
         transfers.sendTick((id, frame) -> {
             var player = getServer().getPlayer(id);
-            if (player == null || !player.isOnline() || !player.getListeningPluginChannels().containsAll(OUT)) return false;
+            if (player == null || !player.isOnline() || !player.getListeningPluginChannels().containsAll(AliFrames.CHANNELS)) return false;
             try {
                 player.sendPluginMessage(this, frame.channel(), frame.bytes());
                 return true;

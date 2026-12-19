@@ -1,7 +1,16 @@
 name: LootProxyNative
 version: '${version}'
 main: io.github.yevgmaksimovvv.lootproxy.nativebridge.NativePlugin
-api-version: '26.2'
+api-version: '26.3'
 load: POSTWORLD
 description: Advanced Loot Info server support for Paper
 website: https://github.com/yevgmaksimovvv/LootProxyServer
+commands:
+  lootproxy:
+    description: Show the current ALI snapshot and delivery status
+    usage: /lootproxy status
+    permission: lootproxy.status
+permissions:
+  lootproxy.status:
+    description: Read ALI snapshot and delivery diagnostics
+    default: op

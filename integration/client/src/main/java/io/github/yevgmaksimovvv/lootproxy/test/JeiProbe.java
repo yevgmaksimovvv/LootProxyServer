@@ -1,6 +1,9 @@
 package io.github.yevgmaksimovvv.lootproxy.test;
 
 import com.yanny.aci.api.NumberInterval;
+import com.yanny.aci.tooltip.NumberOptions;
+import com.yanny.aci.tooltip.TooltipLine;
+import com.yanny.aci.tooltip.TooltipStyle;
 import com.yanny.ali.api.IDataNode;
 import com.yanny.ali.api.IItemNode;
 import com.yanny.ali.api.ITradeNode;
@@ -17,9 +20,19 @@ import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.recipe.RecipeIngredientRole;
 import mezz.jei.api.recipe.types.IRecipeType;
 import mezz.jei.api.runtime.IJeiRuntime;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.ArrayList;
@@ -116,6 +129,89 @@ public final class JeiProbe implements IModPlugin {
 
         verifyTrades();
         return true;
+    }
+
+    static boolean verifySmoke(boolean reloaded, boolean witherOverridden) {
+        if (!verify(reloaded)) return false;
+
+        Predicate<EntityLootType> witherId = entitySource("wither");
+        Item witherDrop = witherOverridden ? Items.EMERALD : Items.NETHER_STAR;
+        var wither = requireUniqueIndexed(ENTITY, witherDrop.getDefaultInstance(), witherId);
+        var witherItems = leaves(wither.entry());
+        require(witherItems.size() == 1, "Wither supplement has duplicate or unexpected drops");
+        requireChance(witherItems, witherDrop, 1f);
+        requireCount(witherItems, witherDrop, 1);
+        requireAbsent(ENTITY, wither, witherOverridden ? Items.NETHER_STAR : Items.EMERALD, witherId);
+
+        Predicate<EntityLootType> creeperId = entitySource("creeper");
+        var creeper = requireUniqueIndexed(ENTITY, Items.CREEPER_HEAD.getDefaultInstance(), creeperId);
+        var head = requireSingleDrop(creeper.entry(), Items.CREEPER_HEAD);
+        var condition = tooltipText(head);
+        require(head.hasPredicates() && condition.contains("Target: Attacker")
+                        && condition.contains("Entity Type: Creeper")
+                        && condition.contains("Nbt: {powered:1b}"),
+                "Creeper head lost the charged attacker condition: " + condition);
+        requireCount(List.of(head), Items.CREEPER_HEAD, 1);
+
+        Predicate<GameplayLootType> treasureId = row ->
+                row.id().equals(Identifier.parse("minecraft:chests/buried_treasure"));
+        requireEnchantedDrop(treasureId, Items.DIAMOND_SWORD, DataComponents.ENCHANTMENTS,
+                Enchantments.SHARPNESS, "Sharpness", 3);
+        requireEnchantedDrop(treasureId, Items.ENCHANTED_BOOK, DataComponents.STORED_ENCHANTMENTS,
+                Enchantments.PROTECTION, "Protection", 4);
+        return true;
+    }
+
+    private static Predicate<EntityLootType> entitySource(String entity) {
+        var type = Identifier.parse("minecraft:" + entity);
+        var table = Identifier.parse("minecraft:entities/" + entity);
+        return row -> BuiltInRegistries.ENTITY_TYPE.getKey(row.entityType()).equals(type)
+                && row.variant().equals(table);
+    }
+
+    private static void requireEnchantedDrop(Predicate<GameplayLootType> source, Item item,
+            DataComponentType<ItemEnchantments> component, ResourceKey<Enchantment> enchantment,
+            String name, int level) {
+        var holder = Minecraft.getInstance().level.registryAccess()
+                .lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(enchantment);
+        var enchantments = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
+        enchantments.set(holder, level);
+        var focus = item.getDefaultInstance();
+        focus.set(component, enchantments.toImmutable());
+
+        var recipe = requireUniqueIndexed(CHEST, focus, source);
+        var drop = requireSingleDrop(recipe.entry(), item);
+        var value = drop.getItems().getFirst().get(component);
+        require(value != null && value.entrySet().size() == 1 && value.getLevel(holder) == level,
+                "ALI decoded stack did not preserve " + item + " with " + name + " " + level);
+        var tooltip = tooltipText(drop);
+        require(tooltip.stream().anyMatch(line -> line.equals(name) || line.equals(name + ":"))
+                        && tooltip.contains("Level: " + level),
+                "ALI decoded tooltip did not preserve " + item + " with " + name + " " + level + ": " + tooltip);
+    }
+
+    private static List<String> tooltipText(IItemNode leaf) {
+        return ((IDataNode) leaf).getTooltip().getLines(0, true, TooltipStyle.DEFAULT, NumberOptions.DEFAULT)
+                .stream().filter(TooltipLine.Text.class::isInstance).map(TooltipLine.Text.class::cast)
+                .map(line -> line.component().getString().strip().replaceFirst("^-> ", "")).toList();
+    }
+
+    private static IItemNode requireSingleDrop(IDataNode recipe, Item item) {
+        var drops = leaves(recipe).stream().filter(leaf -> matches(leaf, item)).toList();
+        require(drops.size() == 1 && drops.getFirst().getItems().size() == 1,
+                "Expected one decoded drop of " + item);
+        return drops.getFirst();
+    }
+
+    private static <T extends IType> T requireUniqueIndexed(IRecipeType<RecipeHolder<T>> type,
+            ItemStack stack, Predicate<T> source) {
+        var focus = runtime.getJeiHelpers().getFocusFactory().createFocus(
+                RecipeIngredientRole.OUTPUT, VanillaTypes.ITEM_STACK, stack);
+        var recipes = runtime.getRecipeManager().createRecipeLookup(type).limitFocus(List.of(focus)).get()
+                .map(RecipeHolder::type).filter(source).toList();
+        require(recipes.size() == 1,
+                "Expected one ALI recipe in JEI OUTPUT, got " + recipes.size() + ": " + type + " " + stack);
+        return recipes.getFirst();
     }
 
     static boolean verifyUnavailable() {

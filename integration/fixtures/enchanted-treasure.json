@@ -1,0 +1,28 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:echo_shard"}]},
+    {
+      "rolls": 1,
+      "entries": [{
+        "type": "minecraft:item",
+        "name": "minecraft:diamond_sword",
+        "modifier": {
+          "type": "minecraft:set_components",
+          "components": {"minecraft:enchantments": {"minecraft:sharpness": 3}}
+        }
+      }]
+    },
+    {
+      "rolls": 1,
+      "entries": [{
+        "type": "minecraft:item",
+        "name": "minecraft:enchanted_book",
+        "modifier": {
+          "type": "minecraft:set_components",
+          "components": {"minecraft:stored_enchantments": {"minecraft:protection": 4}}
+        }
+      }]
+    }
+  ]
+}

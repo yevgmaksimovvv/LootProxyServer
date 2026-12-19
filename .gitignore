@@ -17,3 +17,6 @@ __pycache__/
 
 /ci-runtime/
 /ci-diagnostics/
+/integration/server/jrei-control/
+/integration/client/jrei-control/
+/paper-jrei-control.log

@@ -13,10 +13,16 @@ final class TransferQueue<T> {
     private static final int FRAMES_PER_TICK = 4;
     private final Map<UUID, Iterator<T>> transfers = new LinkedHashMap<>();
     private final Map<UUID, Long> lastRequest = new HashMap<>();
+    private long retries;
+
+    int active() { return transfers.size(); }
+    long retries() { return retries; }
+    void resetRetries() { retries = 0; }
 
     void request(UUID id, List<T> snapshot, long now) {
         Long last = lastRequest.get(id);
         if (snapshot.isEmpty() || (last != null && now - last < REQUEST_INTERVAL_NANOS)) return;
+        if (last != null) retries++;
         lastRequest.put(id, now);
         // A retry starts a fresh stream; the client may have discarded previous chunks.
         transfers.remove(id);
@@ -47,5 +53,6 @@ final class TransferQueue<T> {
     void clear() {
         transfers.clear();
         lastRequest.clear();
+        resetRetries();
     }
 }

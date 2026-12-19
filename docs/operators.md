@@ -32,3 +32,5 @@ Each rebuild increments `generation`, including failures. `lastSuccess` is the U
 ALI filters pages and may skip nodes internally. Its public server interface provides no exact final page or internal skip count. Both fields report `unknown`. Review the corresponding generation's `[ali]` messages for `Processing`, `Failed to parse`, `Failed to write data`, `Failed to encode` and `node(s) were encoded successfully`. A successful publication alone cannot establish that a specific JEI entry exists.
 
 `activeTransfers` counts queued streams across generations. Existing streams keep their frames after a successful reload. `retries` counts accepted repeat requests on the same connection since the latest build began. Cooldown rejections do not count. Disconnecting clears that player's request history. See [ALI transport](protocol.md) for limits and reconnect behavior.
+
+See the [reload profile](reload-profile.md) for phase timings, remaining pauses and the effect of repeated notifications.

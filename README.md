@@ -53,19 +53,50 @@ Join the server and use ALI's normal JEI categories. No commands or operator pri
 
 ## Development
 
-Requires JDK 25 and Gradle 9.7.1.
+### Build and unit tests
+
+Use JDK 25 and Gradle 9.7.1. From the repository root, build the Paper plugin and agent without launching the game:
 
 ```sh
 git clone https://github.com/yanny7/AdvancedLootInfo.git upstream
 git -C upstream checkout c8818b43eb006f68c342e40096ff1efa3e120fd9
-gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fabric:shadowJar -Pneoforge_enabled=false -Pforge_enabled=false
-gradle -p native build smokeFixtureJar
+gradle -p upstream :aci:common:jar :ali:common:jar -Pneoforge_enabled=false -Pforge_enabled=false
+gradle -p native build --dependency-verification strict
+```
+
+The build runs Java tests and PMD, CPD and SpotBugs checks for project-owned code. The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
+
+With Python 3.11 or newer, run the script tests independently of the Java build:
+
+```sh
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
+```
+
+### Isolated game integration on Ubuntu
+
+The [integration workflow](.github/workflows/integration.yml) runs on Ubuntu 26.04 with the same JDK and Gradle versions and Python 3. The graphical smoke test uses Xvfb with Mesa llvmpipe over EGL and a software Vulkan fallback supplied by Mesa Lavapipe. Install the same packages as [CI](scripts/headless_graphics.py):
+
+```sh
+sudo apt-get update
+sudo apt-get install xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 mesa-vulkan-drivers
+```
+
+On macOS arm64, the integration client's strict Gradle lock rejects `ca.weblite:java-objc-bridge:1.1`. Run the graphical smoke test on Ubuntu.
+
+After the build above, build the Fabric mods and isolated server fixture:
+
+```sh
+gradle -p upstream :aci:fabric:shadowJar :ali:fabric:shadowJar -Pneoforge_enabled=false -Pforge_enabled=false
+gradle -p native smokeFixtureJar --dependency-verification strict
+```
+
+Use a disposable checkout. The harness creates or resets its owned `integration/server/run/` and `integration/client/run/` directories and automatically writes `eula.txt` with `eula=true` for the test server. Run it only if you accept the [Minecraft EULA](https://www.minecraft.net/en-us/eula). It starts an offline-mode Paper server bound to `127.0.0.1:25577`. Do not copy fixture settings to production servers.
+
+```sh
 python3 scripts/smoke.py
 ```
 
-The build includes PMD, CPD and SpotBugs checks for project-owned Java code. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
-
-The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The integration fixture directly launches the [pinned Paper 26.3 build 272](scripts/runtime-dependencies.json) with Java 25 and starts a Fabric client with the original ALI/ACI mods; it checks representative vanilla and datapack loot and villager trades through the original JEI index, including weighted and nested drops, quantities and stale entries. See the [integration coverage matrix](docs/integration-coverage.md) for the exact cases and limitations.
+The harness launches the [pinned Paper 26.3 build 272](scripts/runtime-dependencies.json) with Java 25 and starts a Fabric client with the original ALI/ACI mods. It checks representative vanilla and datapack loot and villager trades through the original JEI index, including weighted and nested drops, quantities and stale entries. See the [integration coverage matrix](docs/integration-coverage.md) for the exact cases and limitations.
 
 See [protocol](docs/protocol.md), [changelog](CHANGELOG.md), [CI design](docs/ci.md) and [CI workflow](.github/workflows/ci.yml). The 0.1.0 implementation remains available at [v0.1.0](https://github.com/yevgmaksimovvv/LootProxyServer/tree/v0.1.0).
 

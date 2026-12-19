@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import statistics
 
+from performance_measurements import MEASUREMENT_SCHEMA, RSS_PADDING_MS, bounds, paired_metric, reload_check
+
 METRICS = {
     "startup_ready_ms": lambda row: row["startup_ready_ms"],
     "reload_ready_ms": lambda row: row["reload_ready_ms"],
@@ -16,7 +18,7 @@ METRICS = {
     "steady_tps_loss": lambda row: -row["windows"]["steady"]["observed_tps"],
     "post_gc_heap_bytes": lambda row: row["post_gc_used_heap_bytes"],
     "post_gc_rss_kib": lambda row: row["post_gc_rss_kib"],
-    "peak_rss_kib": lambda row: row["process_peak_rss_kib"],
+    "common_peak_rss_kib": lambda row: row["common_peak_rss_kib"],
 }
 
 
@@ -39,10 +41,102 @@ def log_integer(value, name):
     return positive_integer(int(value), name)
 
 
+def require_schema(record):
+    if positive_integer(record["measurement_schema"], "measurement schema") != MEASUREMENT_SCHEMA:
+        raise ValueError("Incompatible measurement schema")
+
+
+def validate_distribution(row):
+    size = positive_integer(row["n"], "samples")
+    values = [number(row[key], key) for key in ("median", "p95", "p99", "max")]
+    if values != sorted(values) or values[0] < 0:
+        raise ValueError("Invalid measurement distribution")
+    return size
+
+
+def validate_window(window, count, padding=RSS_PADDING_MS):
+    start, end = bounds(*window["tick_bounds_ms"])
+    if bounds(*window["rss_bounds_ms"]) != [start-padding, end+padding]:
+        raise ValueError("RSS bounds differ from declared sampling policy")
+    n = validate_distribution(window["mspt"])
+    if n != validate_distribution(window["heap_used_bytes"]):
+        raise ValueError("Tick and heap sample counts differ")
+    validate_distribution(window["rss_kib"])
+    span = window["tick_span_ms"]
+    if type(span) is not int or not 0 <= span <= end-start or (n == 1 and span):
+        raise ValueError("Invalid tick span")
+    if span == 0:
+        if window["observed_tps"] is not None:
+            raise ValueError("No elapsed time to establish TPS")
+    elif number(window["observed_tps"], "observed TPS") != (n - 1) * 1000 / span:
+        raise ValueError("Invalid observed TPS")
+    queue = window["max_active_transfers"]
+    if type(queue) is not int or not 0 <= queue <= count:
+        raise ValueError("Invalid active-transfer count")
+    return queue
+
+
+def validate_reload(row, snapshot):
+    reload = row["reload"]
+    window = row["windows"]["reload"]
+    validate_window(window, 0)
+    command, event = bounds(reload["command_ms"], reload["event_ms"])
+    first, end = bounds(reload["first_tick_ms"], reload["end_ms"])
+    if first < event or window["tick_bounds_ms"] != [command, end]:
+        raise ValueError("Inconsistent reload interval")
+    if snapshot is None:
+        if reload["publication_ms"] is not None or reload["rebuild_ms"] is not None or end != first:
+            raise ValueError("Unexpected baseline publication")
+    else:
+        ready = positive_integer(reload["publication_ms"], "publication")
+        if (not event <= ready <= end or number(reload["rebuild_ms"], "rebuild") < 0
+                or reload["rebuild_ms"] != snapshot[2]):
+            raise ValueError("Invalid reload publication or rebuild")
+    if number(reload["worst_tick_ms"], "worst tick") != window["mspt"]["max"]:
+        raise ValueError("Inconsistent worst reload tick")
+    return reload
+
+
+def validate_trial(row):
+    require_schema(row)
+    start, end = bounds(*row["common_rss_bounds_ms"])
+    gc_start, gc_end = bounds(*row["post_gc_bounds_ms"])
+    steady = row["windows"]["steady"]
+    validate_window(steady, 0, padding=0)
+    snapshot = row["snapshot_reload_bytes_chunks_ms"]
+    if row["enabled"] != (snapshot is not None):
+        raise ValueError("Invalid trial snapshot mode")
+    reload = validate_reload(row, snapshot)
+    command = reload["command_ms"]
+    if (not start < steady["tick_bounds_ms"][0] <= steady["tick_bounds_ms"][1] <= command
+            or not reload["end_ms"] < gc_start < gc_end == end
+            or row["reload_event_ms"] != reload["event_ms"] - command
+            or row["reload_first_tick_ms"] != reload["first_tick_ms"] - command
+            or row["reload_ready_ms"] != (reload["publication_ms"] or reload["first_tick_ms"]) - command):
+        raise ValueError("Inconsistent trial boundaries")
+    peak = positive_integer(row["common_peak_rss_kib"], "common peak")
+    if (positive_integer(row["common_rss_samples"], "common RSS samples") < 2
+            or peak > positive_integer(row["process_peak_rss_kib"], "lifetime peak")
+            or peak < positive_integer(row["common_last_rss_kib"], "last common RSS")
+            or peak < positive_integer(row["post_gc_rss_kib"], "post-GC RSS")):
+        raise ValueError("Invalid common RSS measurements")
+    if row["trial"] == "pair-3-enabled":
+        launch, cleanup = bounds(*row["client_rss_bounds_ms"])
+        if not end <= launch < cleanup:
+            raise ValueError("Client workload overlaps common RSS stage")
+        validate_distribution(row["client_rss_kib"])
+        for name in ("two_client_idle", "single_transfer", "two_transfers"):
+            validate_window(row["windows"][name], 2, padding=0 if name == "two_client_idle" else RSS_PADDING_MS)
+    elif row["client_rss_bounds_ms"] is not None or row["client_rss_kib"] is not None:
+        raise ValueError("Unexpected client workload")
+
+
 def transfer_duration(client, requests):
     first = positive_integer(client["first_send_ms"], "first send timestamp")
     last = positive_integer(client["last_send_ms"], "last send timestamp")
     complete = positive_integer(client["complete_ms"], "completion timestamp")
+    if positive_integer(client["data_observed_ms"], "observation timestamp") < complete:
+        raise ValueError("Client observation precedes ACI completion")
     attempts = positive_integer(client["attempts"], "attempts")
     sends = client["sends"]
     if not 1 <= attempts <= 3 or not isinstance(sends, list) or len(sends) != attempts:
@@ -75,6 +169,7 @@ def evaluate(trials, network, environment, paper, candidate):
     try:
         if not re.fullmatch(r"[a-f0-9]{40}", candidate):
             raise ValueError("Invalid expected candidate")
+        require_schema(environment)
         if environment["candidate"] != candidate or environment["checkout"] != candidate:
             raise ValueError("Benchmark candidate mismatch")
         if environment["trials"] != 3 or environment["paper_build"] != 272 or paper["build"] != 272:
@@ -92,6 +187,7 @@ def evaluate(trials, network, environment, paper, candidate):
         for row in trials:
             if row["enabled"] is not row["trial"].endswith("-enabled"):
                 raise ValueError("Incorrect trial mode")
+            validate_trial(row)
             for name, metric in METRICS.items():
                 measured = number(metric(row), name)
                 if name == "steady_tps_loss":
@@ -99,15 +195,6 @@ def evaluate(trials, network, environment, paper, candidate):
                         raise ValueError("Missing steady TPS")
                 elif measured < 0:
                     raise ValueError(f"Negative measurement: {name}")
-            for name in ("mspt", "heap_used_bytes", "rss_kib"):
-                distribution = row["windows"]["steady"][name]
-                positive_integer(distribution["n"], name + " sample count")
-                previous = -1
-                for quantile in ("median", "p95", "p99", "max"):
-                    current = number(distribution[quantile], name + " " + quantile)
-                    if current < 0 or current < previous:
-                        raise ValueError(f"Invalid {name} distribution")
-                    previous = current
         final = rows["pair-3-enabled"]
         if positive_integer(final["windows"]["two_transfers"]["max_active_transfers"],
                             "max active transfers") != 2:
@@ -140,23 +227,20 @@ def evaluate(trials, network, environment, paper, candidate):
                 if positive_integer(client["bytes"], "bytes") != published_bytes:
                     raise ValueError("Transfer size differs from published snapshot")
                 positive_integer(client["decoded_loot_entries"], "decoded entries")
-                duration, attempts = transfer_duration(client, requests[client["client"].removeprefix("perf-")])
-                transfers.append({"wave": wave, "seconds": duration, "attempts": attempts})
+                name = client["client"].removeprefix("perf-")
+                duration, attempts = transfer_duration(client, requests[name])
+                transfers.append({"wave": wave, "client": name, "seconds": duration, "attempts": attempts,
+                                  "first_send_ms": client["first_send_ms"], "first_request_ms": requests[name][0],
+                                  "complete_ms": client["complete_ms"], "data_observed_ms": client["data_observed_ms"]})
         if len(digests) != 1:
             raise ValueError("Snapshot hash mismatch across waves")
-        paired = {}
-        for name, fn in METRICS.items():
-            baseline = [fn(rows[f"pair-{i}-baseline"]) for i in range(1, 4)]
-            enabled = [fn(rows[f"pair-{i}-enabled"]) for i in range(1, 4)]
-            deltas = [e - b for b, e in zip(baseline, enabled)]
-            paired[name] = {"baseline": baseline, "enabled": enabled, "deltas": deltas,
-                            "median_delta": statistics.median(deltas),
-                            "baseline_range": max(baseline) - min(baseline)}
+        paired = {name: paired_metric(rows, fn) for name, fn in METRICS.items()}
         # Assess every hard limit even when another operational check failed.
         # In particular, saturated baseline data cannot confirm a bridge regression.
         transfer_failed = any(t["seconds"] >= 30 or t["attempts"] != 1 for t in transfers)
-        report = {"paired": paired, "transfers": transfers, "timeout_margin_seconds":
-                  30 - max(t["seconds"] for t in transfers)}
+        report = {"measurement_schema": MEASUREMENT_SCHEMA, "paired": paired, "transfers": transfers,
+                  "reload_check": reload_check({label: r["reload"]["worst_tick_ms"] for label, r in rows.items()}),
+                  "timeout_margin_seconds": 30 - max(t["seconds"] for t in transfers)}
         steady = paired["steady_p95_mspt"]
         baseline_saturated = statistics.median(steady["baseline"]) >= 50
         enabled_saturated = statistics.median(steady["enabled"]) >= 50
@@ -300,6 +384,9 @@ def publish_evaluation(root, filename, result):
         with open(summary, "a", encoding="utf-8") as stream:
             print("### Benchmark evidence", file=stream)
             print(f"- Operational: **{operational['status'].upper()}** — {operational['reason']}", file=stream)
+            if "reload_check" in result:
+                check = result["reload_check"]
+                print(f"- Diagnostic reload target {check['target_ms']} ms, exceeded by {check['exceeded']}", file=stream)
             if statistical is not None:
                 print(f"- Statistical: **{statistical['status'].upper()}** — {statistical['reason']}", file=stream)
                 print(f"- Noisy metrics: {statistical.get('noisy_metrics', [])}", file=stream)

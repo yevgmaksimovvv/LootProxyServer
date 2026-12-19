@@ -58,6 +58,7 @@ jobs:
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           APPROVED_RUNNER: ${{ vars.LOOTPROXY_CERTIFICATION_RUNNER }}
+          LOOTPROXY_CERTIFICATION_IMAGE: ${{ vars.LOOTPROXY_CERTIFICATION_IMAGE }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
@@ -148,6 +149,7 @@ jobs:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           MODE: ${{ inputs.publication_mode }}
           LOOTPROXY_CERTIFICATION_RUNNER: ${{ vars.LOOTPROXY_CERTIFICATION_RUNNER }}
+          LOOTPROXY_CERTIFICATION_IMAGE: ${{ vars.LOOTPROXY_CERTIFICATION_IMAGE }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"

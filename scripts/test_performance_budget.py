@@ -23,44 +23,23 @@ class BudgetTests(unittest.TestCase):
                             "median_delta": sorted(deltas)[1], "baseline_range": max(baseline)-min(baseline)}
         return {"status": "inconclusive", "reason": "Operational limits satisfied", "paired": paired}, env
 
-    def test_reference_passes(self):
+    def test_all_archived_profiles_are_incompatible_with_common_peak(self):
+        for profile in BUDGET["profiles"]:
+            with self.subTest(cpu=profile["identity"]["cpu_model"]):
+                report, env = self.evidence(profile)
+                env["measurement_schema"] = 2
+                self.assertEqual(identity(env), {**profile["identity"], "measurement_schema": 2})
+                self.assertEqual(apply_budget(report, env, BUDGET)["status"], "uncalibrated")
+                with self.assertRaises(ValueError):
+                    limits(profile)
+
+    def test_cannot_relabel_archived_lifetime_profile(self):
         report, env = self.evidence()
-        self.assertEqual(identity(env), BUDGET["profiles"][0]["identity"])
-        self.assertEqual(apply_budget(report, env, BUDGET)["status"], "pass")
-
-
-    def test_9v45_historical_profile_passes(self):
-        profile = next(p for p in BUDGET["profiles"]
-                       if p["identity"]["cpu_model"] == "AMD EPYC 9V45 96-Core Processor")
-        report, env = self.evidence(profile)
-        self.assertEqual(identity(env), profile["identity"])
-        self.assertEqual(apply_budget(report, env, BUDGET)["status"], "pass")
-
-
-    def test_8573c_historical_profile_passes(self):
-        profile = next(p for p in BUDGET["profiles"]
-                       if p["identity"]["cpu_model"] == "INTEL(R) XEON(R) PLATINUM 8573C")
-        report, env = self.evidence(profile)
-        self.assertEqual(identity(env), profile["identity"])
-        self.assertEqual(apply_budget(report, env, BUDGET)["status"], "pass")
-
-    def test_unknown_runner_uncalibrated(self):
-        report, env = self.evidence()
-        env["runner_image"] = "different"
-        self.assertEqual(apply_budget(report, env, BUDGET)["status"], "uncalibrated")
-
-    def test_noisy_and_regression_are_distinct(self):
-        report, env = self.evidence()
-        report["paired"]["startup_ready_ms"]["baseline_range"] = 100000
-        self.assertEqual(apply_budget(report, env, BUDGET)["status"], "noisy")
-        report, env = self.evidence()
-        report["paired"]["startup_ready_ms"]["median_delta"] = 100000
-        self.assertEqual(apply_budget(report, env, BUDGET)["status"], "regression")
-
-    def test_ram_identity_must_match(self):
-        report, env = self.evidence()
-        env["memory"] = "MemTotal: 8388608 kB\n"
-        self.assertEqual(apply_budget(report, env, BUDGET)["status"], "uncalibrated")
+        env["measurement_schema"] = 2
+        budget = copy.deepcopy(BUDGET)
+        for profile in budget["profiles"]:
+            profile["identity"]["measurement_schema"] = 2
+        self.assertEqual(apply_budget(report, env, budget)["status"], "invalid")
 
     def test_invalid_budget_cannot_pass(self):
         report, env = self.evidence()

@@ -209,6 +209,7 @@ class PublicationTests(unittest.TestCase):
         self.assertIn("--latest=false", command)
         notes = command[command.index("--notes") + 1]
         for fragment in ("Server", "Client", "Rollback", "SHA256SUMS", "Current change",
+                         "release-manifest.json", "Architectury-MIT.txt", "docs/distribution.md",
                          f"owner/repo/blob/v{self.version}/README.md#installation",
                          f"LootProxyNative-{self.version}.jar", "AdvancedCoreInfo", "Fabric API"):
             self.assertIn(fragment, notes)

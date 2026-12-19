@@ -159,3 +159,5 @@ configurations.matching { it.canBeResolved && it.name in ['compileClasspath', 'r
 dependencyLocking {
     lockMode = LockMode.STRICT
 }
+
+apply from: '../scripts/distribution.gradle'

@@ -1,0 +1,34 @@
+// The dependency classpath contains Paper and Netty, never a competing ALI/ACI implementation.
+def nativeJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+def clientDir = file(findProperty('upstreamDir') ?: '../upstream')
+def aci = new File(clientDir, 'aci/fabric/build/libs/AdvancedCoreInfo-fabric-26.3-1.7.0.jar')
+def ali = new File(clientDir, 'ali/fabric/build/libs/AdvancedLootInfo-fabric-26.3-2.7.0.jar')
+def codecTask = { String mode, jars ->
+    tasks.register(mode + 'TooltipSamples', JavaExec) {
+        group = 'verification'
+        mainClass = file('../scripts/TooltipCodecCheck.java').absolutePath
+        classpath = files(jars) + (configurations.testRuntimeClasspath - files(nativeJar))
+        workingDir = layout.buildDirectory.dir('codec-check').get().asFile
+        doFirst {
+            workingDir.mkdirs()
+            args mode, files(jars).first()
+        }
+    }
+}
+def encode = codecTask('encode', [nativeJar])
+def decode = codecTask('decode', [aci, ali])
+decode.configure { dependsOn encode }
+tasks.named('check') { dependsOn decode }
+
+// Only local verification reads these paths. Never publish this file.
+tasks.register('distributionInputs') {
+    dependsOn ':agent:shadowJar'
+    doLast {
+        def files = project(':agent').configurations.runtimeClasspath.files
+        layout.buildDirectory.file('distribution-inputs.json').get().asFile.text = groovy.json.JsonOutput.toJson([
+            libraries: files.collect { it.absolutePath },
+            java: System.getProperty('java.runtime.version'),
+            gradle: gradle.gradleVersion
+        ])
+    }
+}

@@ -131,6 +131,23 @@ def group_resources(groups):
     return resources
 
 
+def heartbeat(rows, memory=Path("/proc/meminfo")):
+    """Numeric log fallback if the host disappears before artifact upload."""
+    running = [row for row in rows.values() if row["returncode"] is None]
+    observations = [row["resources"] for row in running if row["resources"]]
+    result = {"running": len(running), "observed": len(observations),
+              "rss_kib": sum(row["rss_kib"] for row in observations),
+              "cpu_ticks": sum(row["cpu_ticks"] for row in observations)}
+    try:
+        for line in memory.read_text(encoding="ascii").splitlines():
+            match = re.fullmatch(r"(MemAvailable|SwapFree):\s+(\d+) kB", line)
+            if match:
+                result[match[1]] = int(match[2])
+    except OSError:
+        pass
+    return result
+
+
 def write_json(path, value):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
@@ -195,7 +212,12 @@ class Diagnostics:
 
     def sample(self, stop_event):
         # Retain the latest sample even if the runner stops during teardown.
+        next_log = self.started
         while not stop_event.wait(3):
+            actors = self.snapshot()
+            if time.monotonic() >= next_log:
+                print("PERF RESOURCES " + json.dumps(heartbeat(actors)), flush=True)
+                next_log = time.monotonic() + 12
             write_json(self.directory / "live-progress.json", {
                 "schema": 1, **self.metadata, "elapsed_seconds": round(time.monotonic() - self.started, 3),
-                "cpu_ticks_per_second": os.sysconf("SC_CLK_TCK"), "processes": self.snapshot()})
+                "cpu_ticks_per_second": os.sysconf("SC_CLK_TCK"), "processes": actors})

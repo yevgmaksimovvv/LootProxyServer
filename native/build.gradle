@@ -60,6 +60,11 @@ tasks.named('jar') {
     dependsOn adaptTooltip
     from(serverClasses) { include "${handler}.class" }
     from(tasks.named('serverAliRules'))
+    // Informational ALI defaults only. Paper's gameplay loot registry never consumes these files.
+    from(new File(upstream, 'ali/fabric/src/main/generated')) {
+        include 'data/minecraft/fake_loot/entities/*.json'
+    }
+    from('gradle/fake-loot.list') { into 'META-INF/lootproxy' }
     exclude 'fabric.mod.json', '**/*.mixins.json', 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
     from('../LICENSE')
     from(new File(upstream, 'LICENSE')) { rename { 'LICENSE-AdvancedLootInfo' } }

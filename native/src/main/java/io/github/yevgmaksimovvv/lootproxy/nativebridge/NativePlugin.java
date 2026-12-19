@@ -1,12 +1,11 @@
 package io.github.yevgmaksimovvv.lootproxy.nativebridge;
 
-import com.google.gson.JsonParser;
-import com.mojang.serialization.JsonOps;
 import com.yanny.ali.manager.PluginManager;
 import com.yanny.ali.network.RequestLootDataMessage;
 import io.papermc.paper.event.server.ServerResourcesReloadedEvent;
-import net.minecraft.resources.FileToIdConverter;
-import net.minecraft.world.level.storage.loot.LootTable;
+import net.minecraft.core.registries.Registries;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
 import org.bukkit.craftbukkit.CraftServer;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -24,7 +23,12 @@ public final class NativePlugin extends JavaPlugin implements Listener {
     private static final Set<String> OUT = AliFrames.CHANNELS;
     private final TransferQueue<AliFrames.Frame> transfers = new TransferQueue<>();
     private List<AliFrames.Frame> snapshot = List.of();
+    private final SnapshotStatus status = new SnapshotStatus();
     private boolean registered;
+
+    @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        return status.send(sender, args, transfers);
+    }
 
     @Override
     public void onEnable() {
@@ -51,6 +55,7 @@ public final class NativePlugin extends JavaPlugin implements Listener {
 
     private void rebuild() {
         long start = System.nanoTime();
+        transfers.resetRetries();
         try {
             var server = ((CraftServer) getServer()).getServer();
             var manager = PluginManager.getInstance();
@@ -62,28 +67,25 @@ public final class NativePlugin extends JavaPlugin implements Listener {
             var engine = new AliEngine();
             var provider = server.reloadableRegistries().lookup();
             var fake = engine.getFakeLootDataManager(provider);
-            var converter = FileToIdConverter.json("fake_loot");
-            var ops = provider.createSerializationContext(JsonOps.INSTANCE);
-            for (var entry : converter.listMatchingResources(server.getResourceManager()).entrySet()) {
-                try (var reader = entry.getValue().openAsReader()) {
-                    var table = LootTable.DIRECT_CODEC.parse(ops, JsonParser.parseReader(reader)).getOrThrow();
-                    fake.getLootTables().put(converter.fileToId(entry.getKey()), table);
-                } catch (Exception e) {
-                    getLogger().log(Level.WARNING, "Cannot parse fake loot " + entry.getKey(), e);
-                }
-            }
+            var counts = SupplementalLoot.load(server.getResourceManager(), provider, fake.getLootTables(), getLogger());
+            long tables = provider.lookupOrThrow(Registries.LOOT_TABLE).listElements().count();
             engine.readLootTables(server.reloadableRegistries());
             if (System.getProperty("lootproxy.ali.access.failed") != null) {
-                throw new IllegalStateException("Access transformation failed: " + System.getProperty("lootproxy.ali.access.failed"));
+                throw new IllegalAccessException("Access transformation failed: " + System.getProperty("lootproxy.ali.access.failed"));
             }
 
             var data = AliFrames.encode(engine.getChunks(), server.overworld().registryAccess());
             snapshot = data.frames();
-            getLogger().info("Native ALI snapshot ready: " + data.compressedBytes() + " compressed bytes, " + (snapshot.size() - 2) + " chunks, " + (System.nanoTime() - start) / 1_000_000 + " ms");
+            long millis = (System.nanoTime() - start) / 1_000_000;
+            status.published(millis, data.compressedBytes(), tables, counts);
+            var level = counts.skipped() == 0 ? Level.INFO : Level.WARNING;
+            getLogger().log(level, "Native ALI snapshot ready: " + data.compressedBytes() + " compressed bytes, "
+                    + (snapshot.size() - 2) + " chunks, " + millis + " ms " + status.describe(transfers));
         } catch (Exception | LinkageError e) {
             transfers.clearTransfers();
             snapshot = List.of();
-            getLogger().log(Level.SEVERE, "Native ALI snapshot unavailable", e);
+            status.failed((System.nanoTime() - start) / 1_000_000, e);
+            getLogger().log(Level.SEVERE, "Native ALI snapshot unavailable " + status.describe(transfers), e);
         }
     }
 

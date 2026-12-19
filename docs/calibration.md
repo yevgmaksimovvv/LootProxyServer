@@ -1,16 +1,62 @@
 # Controlled performance calibration
 
-**Blocked.** The [private probe](controlled-runner.md#verified-private-route) verified routing only. The organization route used by the workflows below is unconfigured and the [controlled budget](performance-certification-budget.json) has no approved references. Keep certification disabled until the route, measurements and budget have been reviewed. The offline tests use temporary synthetic data only.
+The [private v3 probe](controlled-runner.md#verified-probe-and-current-status) verified admission and the mixed-architecture toolchain. Reference collection is in progress. The [controlled budget](performance-certification-budget.json) has no approved references. The public handoff and private dry run are pending.
 
 ## Private controller evidence
 
-The private controller and the public checkout have separate identities. The controller must verify current protected public main, then stage the clean checkout and its reviewed build in a fresh guest. Keep the public source SHA in `LOOTPROXY_CANDIDATE_SHA` and the controller SHA in GitHub's workflow context. Preserve the actual dispatch payload locally for the collector. Keep credentials, event payloads, private logs and raw measurements out of the public distribution.
+### Prepare and collect
 
-For private collection, pass the independently reviewed `--controller-sha` explicitly to both `collect` and `build`. Use the same reviewed controller revision for the two distinct public reference commits. The guest must also pin `LOOTPROXY_CONTROLLER_SHA` and `LOOTPROXY_REVIEWED_SHA`. The admitted workflow sets `LOOTPROXY_VERIFIED_PUBLIC_REPOSITORY_ID` and `LOOTPROXY_VERIFIED_PUBLIC_SHA` after checking the public repository and its protected branch. The collector checks the dispatch, real Git checkout, build manifest, measured environment and replay against these inputs. It records both source and workflow identities in the receipt.
+1. Select at least two independently reviewed, known-good commits. Each must be current protected public main at dispatch and have a distinct workflow run ID. Exclude the dry-run candidate. Record the SHA, rationale, run and attempt, build and runtime digests, runner and image independently.
+2. Apply the [admission checks](controlled-runner.md#verified-private-route) to each fresh guest. Download and verify the build and runtime outside the guest. Stage a clean checkout and its verified build and approved guest runtime. Preserve native ARM64 Paper and x64 Gradle/Fabric under Rosetta across the paired trials. Pin the independently approved digests, public SHA, controller SHA, runner image and host CPU. Keep the runner workspace empty.
+3. Dispatch the reviewed private `reference.yml` on controller main, attempt 1, with `candidate_sha`, `approved_host_cpu` and `probe_only=false`. The probe must report collector-compatible dispatch. Collection requires the original dispatch payload with the full workflow path and ref. Preserve that file unchanged. Confirm `lps-cert-reference` on the requested job and assigned runner.
+4. Require the paired operational result and a verified reference receipt. Retrieve the exact [paired inputs](measurement-windows.md#paired-certification-evidence) and `reference.json` privately. Match the run, attempt, source, controller, runner and image to the receipt. Record the reference digest from the trusted job output, independently of the archive.
 
-If an aarch64 guest reports a literal dash for its CPU model, independently identify the host processor before every run. Only private collection supports `--approved-host-cpu` on both commands, with a matching `LOOTPROXY_HOST_CPU_MODEL` guest pin. Keep the raw guest observation, the host model and the source of the attestation in the profile. Never override an actual reported CPU. A translated JVM requires a separate image identity and evidence set.
+For a guest whose CPU model is reported as a literal dash, the collector accepts the independently attested host CPU using `--approved-host-cpu` and the matching `LOOTPROXY_HOST_CPU_MODEL` guest pin. Use the same reviewed reference controller commit for both runs.
 
-A private draft profile cannot be used by the public certification workflow. A reviewed end-to-end route is required before admitting any such budget. The commands below describe the separate organization workflow.
+### Replay the two references
+
+Extract each reference into a separate empty directory. From a reviewed checkout, supply the independently recorded digests and store the draft outside the repository.
+
+```sh
+set -eu
+umask 077
+review_dir="$(mktemp -d)"
+python3.11 scripts/performance_reference.py build \
+  --approved-runner "$APPROVED_RUNNER" --approved-image "$APPROVED_IMAGE" \
+  --controller-sha "$REFERENCE_CONTROLLER_SHA" --approved-host-cpu "$APPROVED_HOST_CPU" \
+  --candidate "$CANDIDATE_SHA" \
+  --reference "$FIRST_DIR" "$FIRST_REVIEWED_SHA256" \
+  --reference "$SECOND_DIR" "$SECOND_REVIEWED_SHA256" \
+  > "$review_dir/budget.json" 2> "$review_dir/limits.log"
+```
+
+Rebuild independently from the authenticated archives and review the resulting limits, reload diagnostics and profile. A draft requires independent review before it is committed or used for handoff.
+
+### Prepare and replay the private dry run
+
+1. After budget approval and inclusion in the reviewed public candidate, dispatch [controlled certification](../.github/workflows/performance-certification.yml) on current protected public main with `candidate_sha`, `private_preflight=true`, `publish=false` and the independently approved `private_budget_sha256`. Use attempt 1. Require preflight, build, runtime, all three integration scenarios, all five operational performance jobs, the aggregate and `private-handoff` to succeed. Organization certification and release must be skipped.
+2. Check the exact attempt and verify the handoff receipt and public build and runtime manifests outside the guest. Stage the unchanged handoff receipt, approved budget, clean checkout and verified inputs in a fresh guest. Pin the approved public run and attempt, the controller and reference controller SHAs, budget, build, public runtime, guest runtime and handoff digests in the operator-controlled guest environment. The hosted x64 and guest ARM64 runtime manifests have separate digests.
+3. Dispatch the reviewed private `dry-run.yml` on controller main with `candidate_sha`, `build_run_id`, `build_run_attempt=1`, `approved_host_cpu` and `publish=false`. Match the queued job and JIT registration to `lps-cert-dry-run`. The controller rechecks protected public main, the public attempt's job inventory and handoff digest before live preflight. It runs paired measurements and requires operational PASS and calibrated statistical PASS.
+4. Retrieve the exact 19 paired inputs and `dry-run.json` privately. Take the expected `dry_run_sha256` from the trusted job output. Use the same clean public checkout, committed budget, verified build artifacts and guest runtime manifest. Set the variables from the checked handoff, dispatch and job records.
+
+```sh
+python3.11 scripts/performance_private.py verify \
+  --root "$REPLAY_ROOT" --evidence "$EVIDENCE_DIR" \
+  --candidate "$CANDIDATE_SHA" --build-run-id "$PUBLIC_RUN_ID" --build-run-attempt 1 \
+  --run-id "$PRIVATE_RUN_ID" --run-attempt 1 --workflow-sha "$DRY_RUN_CONTROLLER_SHA" \
+  --reference-controller "$REFERENCE_CONTROLLER_SHA" \
+  --approved-runner "$APPROVED_RUNNER" --approved-image "$APPROVED_IMAGE" \
+  --approved-host-cpu "$APPROVED_HOST_CPU" \
+  --budget-sha256 "$APPROVED_BUDGET_SHA256" --build-manifest-sha256 "$BUILD_MANIFEST_SHA256" \
+  --runtime-manifest-sha256 "$GUEST_RUNTIME_MANIFEST_SHA256" \
+  --dry-run-sha256 "$REVIEWED_DRY_RUN_SHA256"
+```
+
+Verify the printed digest and confirm no release or tag was created. Keep event payloads, private logs, raw measurements and operator credentials private. A private dry-run receipt records replay of one paired workload. Publication requires a fresh certificate from the separately authorized organization route.
+
+## Organization workflow calibration
+
+The following procedure applies to the inactive [organization route](controlled-runner.md#organization-workflow-prerequisites).
 
 ## Select the controls before measuring the candidate
 

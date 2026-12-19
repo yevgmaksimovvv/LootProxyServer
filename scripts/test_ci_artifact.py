@@ -23,6 +23,8 @@ EXPECTED_ARTIFACTS = (
     "dist/AdvancedCoreInfo-fabric-26.3-1.7.0.jar",
     "dist/AdvancedLootInfo-fabric-26.3-2.7.0.jar",
     "dist/SHA256SUMS",
+    "dist/release-manifest.json",
+    "dist/Architectury-MIT.txt",
     "ci-artifact/agent-dependencies.txt",
 )
 

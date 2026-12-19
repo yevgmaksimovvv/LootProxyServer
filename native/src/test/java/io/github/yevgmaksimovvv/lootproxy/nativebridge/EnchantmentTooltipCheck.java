@@ -72,7 +72,34 @@ public final class EnchantmentTooltipCheck {
         if (System.getProperty("lootproxy.ali.access.failed") != null) {
             throw new AssertionError("Agent failed on " + System.getProperty("lootproxy.ali.access.failed"));
         }
+        verifyPair(Path.of(args[0]), Path.of(args[1]));
         for (String archive : args) verifyDescriptors(Path.of(archive));
+    }
+
+    private static void verifyPair(Path plugin, Path agent) throws Exception {
+        try (var bridge = new JarFile(plugin.toFile()); var access = new JarFile(agent.toFile())) {
+            String descriptor = resource(bridge, "plugin.yml");
+            if (descriptor.lines().noneMatch("api-version: '26.3'"::equals)) {
+                throw new AssertionError("Unexpected packaged Paper API version");
+            }
+            String expected = resource(bridge, "META-INF/lootproxy/plugin.sha256");
+            if (!expected.matches("[0-9a-f]{64}") || !expected.equals(resource(access, "META-INF/lootproxy/agent.sha256"))
+                    || !expected.equals(System.getProperty("lootproxy.ali.access.fingerprint"))) {
+                throw new AssertionError("Packaged bridge and active agent fingerprints differ");
+            }
+            for (String rules : new String[]{"ali.accesswidener", "aci.accesswidener"}) {
+                if (!resource(bridge, rules).equals(resource(access, rules))) {
+                    throw new AssertionError("Packaged access rules differ: " + rules);
+                }
+            }
+            System.out.println("Verified Paper API 26.3 and agent pair " + expected);
+        }
+    }
+
+    private static String resource(JarFile jar, String name) throws Exception {
+        try (var stream = jar.getInputStream(Objects.requireNonNull(jar.getJarEntry(name), name))) {
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 
     private static void verifyDescriptors(Path archive) throws Exception {

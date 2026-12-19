@@ -9,6 +9,7 @@ import org.objectweb.asm.Opcodes;
 import java.lang.instrument.*;
 import java.security.ProtectionDomain;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 /** Applies upstream ALI/ACI access rules before Paper defines its NMS classes. */
@@ -43,6 +44,9 @@ public final class AccessAgent {
                 }
             }
         });
+        try (var input = Objects.requireNonNull(AccessAgent.class.getResourceAsStream("/META-INF/lootproxy/agent.sha256"))) {
+            System.setProperty("lootproxy.ali.access.fingerprint", new String(input.readAllBytes(), StandardCharsets.US_ASCII));
+        }
         System.setProperty("lootproxy.ali.access.active", "true");
     }
 }

@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id 'java'
     id 'com.github.spotbugs' version '6.5.6' apply false
@@ -54,7 +56,38 @@ tasks.register('serverAliRules', Copy) {
     filter { line -> obsolete.contains(line) ? null : line }
     into layout.buildDirectory.dir('paper-ali/rules')
 }
+// Both JARs carry the same compatibility value under different names. The agent's
+// parent class loader must never satisfy a lookup for the plugin's own copy.
+def pairFingerprint = tasks.register('pairFingerprint') {
+    dependsOn tasks.named('serverAliRules')
+    def pins = new groovy.json.JsonSlurper().parse(file('../scripts/runtime-dependencies.json'))
+    def identity = [project.version, pins.build.upstream_revision, pins.paper.minecraft, pins.paper.build].join('\n')
+    def sources = files(layout.buildDirectory.file('paper-ali/rules/ali.accesswidener'),
+            new File(upstream, 'aci/common/src/main/resources/aci.accesswidener'),
+            fileTree('agent/src/main/java') { include '**/*.java' },
+            'agent/gradle.lockfile', 'gradle/AdaptEnchantmentTooltip.java',
+            'src/main/java/io/github/yevgmaksimovvv/lootproxy/nativebridge/EnchantmentEntries.java')
+    def output = layout.buildDirectory.file('pair/compatibility.sha256')
+    inputs.property('identity', identity)
+    inputs.files(sources)
+    outputs.file(output)
+    doLast {
+        def digest = MessageDigest.getInstance('SHA-256')
+        digest.update(identity.getBytes('UTF-8'))
+        sources.files.sort { it.name }.each { source ->
+            digest.update((byte) 0)
+            digest.update(source.name.getBytes('UTF-8'))
+            digest.update((byte) 0)
+            digest.update(source.bytes)
+        }
+        output.get().asFile.setText(digest.digest().encodeHex().toString(), 'US-ASCII')
+    }
+}
 tasks.named('jar') {
+    from(pairFingerprint) {
+        into 'META-INF/lootproxy'
+        rename { 'plugin.sha256' }
+    }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from(commonOutputs) { exclude "${handler}.class", 'ali.accesswidener' }
     dependsOn adaptTooltip

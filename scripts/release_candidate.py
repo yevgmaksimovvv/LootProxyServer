@@ -44,12 +44,16 @@ def record(message):
             print(message, file=summary)
 
 
-def check_remote(repo, tag, candidate, prerelease):
-    target = tag_target(repo, tag)
-    existing = api(repo, f"releases/tags/{tag}")
+def require_main(repo, candidate):
     head = api(repo, "git/ref/heads/main")
     if not head or head["object"]["type"] != "commit" or head["object"]["sha"] != candidate:
         raise RuntimeError("The selected candidate is no longer the current main commit")
+
+
+def check_remote(repo, tag, candidate, prerelease):
+    target = tag_target(repo, tag)
+    existing = api(repo, f"releases/tags/{tag}")
+    require_main(repo, candidate)
     if target is None and existing is None:
         return False
     if (target == candidate and existing is not None and existing.get("tag_name") == tag
@@ -136,7 +140,14 @@ def release(args):
     if check_remote(*identity):
         record(f"Already published {tag} at {args.candidate}. No changes made.")
         return
-    subprocess.run(["gh", "release", "create", tag, *assets, "--repo", args.repo,
+    # Creating a ref fails atomically if another writer took the name. Never
+    # update or delete a tag, even if a later check or asset upload fails.
+    subprocess.run(["gh", "api", "--method", "POST", f"repos/{args.repo}/git/refs",
+                    "-f", f"ref=refs/tags/{tag}", "-f", f"sha={args.candidate}", "--silent"], check=True)
+    require_main(args.repo, args.candidate)
+    if tag_target(args.repo, tag) != args.candidate or api(args.repo, f"releases/tags/{tag}") is not None:
+        raise RuntimeError(f"Publication conflict after reserving {tag}. Check the tag and release.")
+    subprocess.run(["gh", "release", "create", tag, *assets, "--repo", args.repo, "--verify-tag",
                     "--target", args.candidate, *mode, "--title", f"LootProxyServer {args.version}",
                     "--notes", body], check=True)
     if not check_remote(*identity):

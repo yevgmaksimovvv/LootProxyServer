@@ -48,7 +48,7 @@ def fixture_budget(env, runner_name="controlled-test"):
 def paired_environment(env):
     return {**capacity_fixtures.ConcurrencyEvidenceTests().evidence()[1],
             "runner_name": "controlled-test", "runner_environment": "self-hosted",
-            "runner_arch": "X64", "java": "Temurin-25.0.5.1+2", "paired_evidence_schema": 1,
+            "runner_arch": "X64", "java": "Temurin-25.0.5.1+2", "paired_evidence_schema": 2,
             "seed": 10, "tick_target": 20, "rss_sample_seconds": 0.2, "client_heap": "512m/2g",
             "client_launch_mode": "prepared-java", "ali": "2.7.0", "aci": "1.7.0", "jei": "31.24.0.132",
             "mezz_config": "0.7.1", "fabric_loader": "0.19.5", "fabric_api": "0.168.0+26.3",

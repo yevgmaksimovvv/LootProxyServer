@@ -40,6 +40,12 @@ def completed_clients(names, start):
 
 def transfer(journal, wave, names, base, cooldown_end, previously_ready):
     scheduled = cooldown_end + 2500
+    synchronization = {}
+    if wave == "overlap":
+        synchronization = {"arm_token": cooldown_end + 15,
+                           "armed_ms": dict(zip(names, (cooldown_end + 30, cooldown_end + 40))),
+                           "release_ms": cooldown_end + 50, "arm_elapsed_ns": 35_000_000}
+        scheduled += 50
     phase(journal, "transfer-wave", base, scheduled + 1500, wave=wave, clients=len(names))
     phase(journal, "transfer-cooldown", base + 10, cooldown_end, wave=wave,
           remaining_seconds=max(0, previously_ready + 12000 - (base + 10)) / 1000,
@@ -61,7 +67,8 @@ def transfer(journal, wave, names, base, cooldown_end, previously_ready):
           scheduled_send_ms=scheduled,
           ready_monotonic_ns={name: row["observed_ms"] * 1_000_000 for name, row in completed.items()},
           completed=completed, server_requests=requests,
-          pattern=r"PERF COMPLETE (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) (\d+) observed_ms=(\d+)")
+          pattern=r"PERF COMPLETE (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) (\d+) observed_ms=(\d+)",
+          **synchronization)
     return {"clients": clients, "server_requests": requests}
 
 
@@ -105,7 +112,7 @@ def fixture_trial(folder, journal, network, base, label, common_peak, tick_ms, s
         network["overlap"] = transfer(journal, "overlap", CLIENTS, base + overlap_start, base + overlap_end,
                                       base + 51700)
         windows["single_transfer"] = (base + 50600, base + 51600)
-        windows["two_transfers"] = (base + overlap_end + 2550, base + overlap_end + 3550)
+        windows["two_transfers"] = (base + overlap_end + 2600, base + overlap_end + 3600)
         overlap_tick = overlap_end + 3000
     cleanup = phase(journal, "trial-cleanup", cleanup_start, cleanup_start + 200, trial=label)
     tick_file, rss_file = (folder / f"{label}-{series}.tsv" for series in ("ticks", "rss"))
@@ -137,7 +144,7 @@ def write_fixture(folder, binding, *, noisy=False, regression=False, short_reque
             for i, label in enumerate(TRIALS)]
     phase(journal, "report", 675000, 680000)
     phase(journal, "final-cleanup", 700001, 700010)
-    environment = paired_environment({**binding, "measurement_schema": 2, "paired_evidence_schema": 1,
+    environment = paired_environment({**binding, "measurement_schema": 2,
                                       "trials": 3, "paper_build": 272, "fixture_sha256": "c" * 64,
                                       "steady_seconds": 15, "extra_tables": 1536})
     pin = load_pin()

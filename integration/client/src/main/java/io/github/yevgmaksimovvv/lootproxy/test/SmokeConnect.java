@@ -20,6 +20,7 @@ public final class SmokeConnect implements ClientModInitializer {
     private String phase = "";
     private boolean joined, passed;
     private int ticks;
+    private int previewTick;
     private long previousGeneration;
     private final PerformanceClient performance = new PerformanceClient();
 
@@ -56,6 +57,16 @@ public final class SmokeConnect implements ClientModInitializer {
                 }
             }
             if (joined && passed) performance.tick(client);
+            // Capture only the disposable happy-path fixture after its JEI assertions.
+            if (joined && passed && previewTick > 0) {
+                if (ticks == previewTick) JeiProbe.showZombieDrop();
+                if (ticks == previewTick + 40) {
+                    previewTick = 0;
+                    net.minecraft.client.Screenshot.grab(client.gameDirectory, "lootproxy-zombie.png",
+                            client.gameRenderer.mainRenderTarget(), 1,
+                            message -> LOG.info("SMOKE: JEI preview capture finished"));
+                }
+            }
             if (joined && !passed) {
                 if ("unavailable".equals(phase)) {
                     if (JeiProbe.verifyUnavailable()) {
@@ -66,6 +77,8 @@ public final class SmokeConnect implements ClientModInitializer {
                         && JeiProbe.generation() > previousGeneration))
                         && JeiProbe.verify("reload".equals(phase) || "recovery".equals(phase))) {
                     passed = true;
+                    if ("reconnect".equals(phase) && Files.exists(Path.of("capture-jei-preview")))
+                        previewTick = ticks + 20;
                     if (phase.startsWith("perf-"))
                         LOG.info("PERF INITIAL READY {} {}", phase, System.currentTimeMillis());
                     LOG.info("NATIVE SMOKE PASS: ALI JEI parity fixtures [{}]", phase);

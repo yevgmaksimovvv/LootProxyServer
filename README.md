@@ -7,6 +7,10 @@ Independent [Advanced Loot Info](https://github.com/yanny7/AdvancedLootInfo) ser
 
 **[Download v0.2.0-rc.2 for testing](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.2.0-rc.2)** with its [SHA256SUMS](https://github.com/yevgmaksimovvv/LootProxyServer/releases/download/v0.2.0-rc.2/SHA256SUMS). Use all four JARs from that tag. [v0.1.0](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.1.0) is the incompatible legacy line with a separate server plugin and client mod.
 
+Players can look up drops from the connected server in JEI, including chance and conditions from server datapacks. Crafting recipe sync is separate. A local loot viewer alone cannot read those server overrides.
+
+[Report a bug or request a feature](https://github.com/yevgmaksimovvv/LootProxyServer/issues/new/choose) · [Contribute](CONTRIBUTING.md) · [Report a vulnerability privately](SECURITY.md)
+
 ## Compatibility
 
 Paper 26.3 is the supported target. The published rc.2 kit was smoke-tested on Paper 26.3 build 272 with Java 25.

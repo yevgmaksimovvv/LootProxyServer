@@ -9,12 +9,12 @@ LootProxyServer uses the upstream Advanced Loot Info 2.7.0 protocol without addi
 | `ali:loot_data_chunk` | Server → client | Chunk index (int), length-prefixed byte array |
 | `ali:loot_table_done` | Server → client | Empty |
 
-Payloads are encoded with the corresponding upstream stream codecs. Compressed bytes are resegmented to fit Paper's plugin-message size limit without changing their order or content.
+Payloads are encoded with the corresponding upstream stream codecs. The bridge resegments the compressed bytes in order. The tested 24 KiB chunk size bounds the data sent per tick. [Paper 272](https://github.com/PaperMC/Paper/blob/d749869f85d9477d43706ba7b2f76b4be2a9f5e5/paper-api/src/main/java/org/bukkit/plugin/messaging/Messenger.java#L20-L23) allows up to 1 MiB per outbound message. See [interruption tests and limits](transport.md).
 
 | Limit | Value |
 | --- | --- |
 | Chunk data | 24 KiB |
-| Compressed snapshot | 16 MiB |
+| Compressed payload ceiling | 16 MiB |
 | Request interval | 10 seconds per player |
 | Transfer budget | 4 frames per server tick, shared across clients |
 

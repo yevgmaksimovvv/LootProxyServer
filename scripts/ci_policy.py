@@ -107,7 +107,7 @@ def validate_docs(root: Path, paths: list[str]) -> None:
         content = path.read_text(encoding="utf-8")
         if not content.strip() or "\0" in content:
             raise RuntimeError(f"Empty or invalid Markdown: {name}")
-    errors, _ = inspect_docs(root, paths)
+    errors, _ = inspect_docs(root)
     if errors:
         raise RuntimeError("\n".join(errors))
 

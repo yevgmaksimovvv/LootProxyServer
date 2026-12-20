@@ -65,6 +65,7 @@ class GateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "LICENSE").write_text("license")
+            (root / "CHANGELOG.md").write_text("# Changelog\n", encoding="utf-8")
             doc = root / "README.md"
             doc.write_text("# Project\n[license](LICENSE)\n[site](https://example.org)")
             validate_docs(root, ["README.md"])
@@ -93,6 +94,20 @@ class GateTests(unittest.TestCase):
                     (root / "README.md").write_text(f"# Project\n[missing]({destination})\n", encoding="utf-8")
                     with self.assertRaisesRegex(RuntimeError, f"missing heading {destination}"):
                         validate_docs(root, ["README.md"])
+
+    def test_docs_rejects_broken_incoming_link_from_unchanged_guide(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "CHANGELOG.md").write_text("# Changelog\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text("[Install](../README.md#install)\n", encoding="utf-8")
+            readme = root / "README.md"
+            readme.write_text("# Install\n", encoding="utf-8")
+            validate_docs(root, ["README.md"])
+
+            readme.write_text("# Setup\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, r"docs/guide\.md:1 missing heading \.\./README\.md#install"):
+                validate_docs(root, ["README.md"])
 
 
 class StatisticalPolicyTests(unittest.TestCase):

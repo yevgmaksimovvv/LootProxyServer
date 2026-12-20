@@ -96,6 +96,11 @@ def stop_groups(processes, term_seconds=15, kill_seconds=10, *, clock=time.monot
                     # Once the original group is absent, never signal this
                     # numeric PGID again (it may eventually be reused).
                     groups.discard(name)
+                except PermissionError:
+                    # The group has not disappeared. A terminating group can
+                    # briefly return EPERM on macOS while it is being reaped.
+                    # Keep waiting and report any failure to send TERM or KILL.
+                    pass
                 except Exception as error:
                     errors.add(f"{name}: group probe: {error}")
             if reaped and name not in groups:

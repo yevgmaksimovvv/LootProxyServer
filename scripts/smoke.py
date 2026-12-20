@@ -9,7 +9,9 @@ import json
 import ctypes
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
+from benchmark_wave import stop_groups
 from paper_runtime import acquire_paper, launch_paper
 from integration_fixture import prepare_fixture, signal_file
 from client_runtime import prepare_client
@@ -44,22 +46,29 @@ def verify_retry_cycles(output):
         raise RuntimeError(f"Expected two complete ALI retry cycles, got: {attempts}")
 
 
-def stop_processes(procs):
-    for proc in reversed(procs):
-        if proc.poll() is None:
+@contextmanager
+def smoke_process_groups(processes, failure_logs=()):
+    primary_error = None
+    try:
+        yield
+    except BaseException as error:
+        primary_error = error
+        for log in failure_logs:
             try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
+                tail = log.read_text(errors="replace")[-18000:]
+                print(f"--- {log.name} (tail) ---\n{tail}", flush=True)
+            except FileNotFoundError:
                 pass
-    for proc in procs:
+            except OSError as log_error:
+                error.add_note(f"Could not print {log.name}: {log_error}")
+        raise
+    finally:
         try:
-            proc.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait(timeout=10)
+            stop_groups(reversed(processes.items()))
+        except Exception as cleanup_error:
+            if primary_error is None:
+                raise
+            primary_error.add_note(f"Smoke cleanup failed: {cleanup_error}")
 
 
 def jrei_warning_control(paper, warnings):
@@ -69,8 +78,10 @@ def jrei_warning_control(paper, warnings):
     fixture = prepare_fixture(root, root / "integration/server/jrei-control",
                               root / "integration/client/jrei-control", bridge=False)
     log = root / "paper-jrei-control.log"
-    process = launch_paper(paper, fixture.server, log, ["-Xms1g", "-Xmx3g"])
-    try:
+    processes = {}
+    with smoke_process_groups(processes):
+        process = launch_paper(paper, fixture.server, log, ["-Xms1g", "-Xmx3g"])
+        processes["paper-jrei-control"] = process
         wait(process, log, [r"26\.3-272\b", r"Enabling JReiProxyServer v26\.3\.1\b", r"Done \("], 300)
         output = log.read_text(errors="replace")
         if "[LootProxyNative]" in output:
@@ -80,8 +91,6 @@ def jrei_warning_control(paper, warnings):
         if missing:
             raise RuntimeError(f"JRei-only startup did not reproduce display warnings: {sorted(missing)}")
         print(f"PASS: JRei-only startup reproduced all {len(warnings)} distinct REI display warnings", flush=True)
-    finally:
-        stop_processes([process])
 
 def require_jei_preview(game):
     image = game / "screenshots" / "lootproxy-zombie.png"
@@ -131,7 +140,7 @@ def prepare_with_paper_startup(process, log, project, *, jrei=True):
                 raise RuntimeError(f"Paper exited during client preparation: {process.returncode}")
             if not jrei and "[JReiProxyServer]" in log.read_text(errors="replace"):
                 raise RuntimeError("Minimal Paper profile loaded JReiProxyServer")
-        except BaseException:
+        except BaseException as error:
             # Wake the readiness waiter promptly; main's process-group cleanup
             # remains responsible for waiting and escalation.
             if process.poll() is None:
@@ -139,17 +148,19 @@ def prepare_with_paper_startup(process, log, project, *, jrei=True):
                     os.killpg(process.pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
+                except OSError as signal_error:
+                    error.add_note(f"Could not interrupt Paper startup: {signal_error}")
             raise
     print(f"STARTUP overlap ready seconds={time.monotonic()-started:.3f}", flush=True)
 
 
 def main():
-    procs=[]
+    processes = {}
     def launch(name,cmd,env=None):
         log=root/(name+".log")
         with log.open("wb") as out:
             proc=subprocess.Popen(cmd,cwd=root,stdin=subprocess.PIPE,stdout=out,stderr=subprocess.STDOUT,start_new_session=True,env=env)
-        procs.append(proc)
+            processes[name] = proc
         return proc,log
 
     def server_command(command, patterns):
@@ -231,7 +242,7 @@ def main():
     candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     print(f"RUN profile={profile} scenario={scenario} candidate={candidate} upstream={PINNED_UPSTREAM_REVISION}",
           flush=True)
-    try:
+    with smoke_process_groups(processes, (root / "paper-smoke.log", root / "fabric-smoke.log")):
         fixture = prepare_fixture(root, root / "integration/server/run", root / "integration/client/run",
                                   jrei=profile == "jrei")
         server, client, pack = fixture.server, fixture.client, fixture.pack
@@ -248,7 +259,7 @@ def main():
         paper = acquire_paper()
         sl = root / "paper-smoke.log"
         s = launch_paper(paper, server, sl, ["-Xms1g", "-Xmx3g"], fixture.agent)
-        procs.append(s)
+        processes["paper-smoke"] = s
         prepare_with_paper_startup(s, sl, root / "integration/client", jrei=profile == "jrei")
         env=os.environ.copy()
         # Minecraft 26.3 uses SDL3. EGL avoids SDL's GLX visual selection on Xvfb.
@@ -306,14 +317,6 @@ def main():
         for log in (sl, cl):
             if re.search(LINKAGE_ERROR, log.read_text(errors="replace")):
                 raise RuntimeError(f"{log.name}: linkage failure")
-    except BaseException:
-        for log in (root/"paper-smoke.log",root/"fabric-smoke.log"):
-            if log.exists():
-                print(f"--- {log.name} (tail) ---",flush=True)
-                print(log.read_text(errors="replace")[-18000:],flush=True)
-        raise
-    finally:
-        stop_processes(procs)
     if profile == "jrei":
         jrei_warning_control(paper, set(re.findall(JREI_WARNING, sl.read_text(errors="replace"))))
     print(f"PASS {profile}/{scenario}", flush=True)

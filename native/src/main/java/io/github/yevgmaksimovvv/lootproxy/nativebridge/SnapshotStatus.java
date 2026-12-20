@@ -15,13 +15,14 @@ final class SnapshotStatus {
     private SupplementalLoot.Counts supplements;
 
     void published(long millis, int compressedBytes, long tables, SupplementalLoot.Counts counts) {
+        String success = Instant.now().toString();
         generation++;
         durationMillis = millis;
         bytes = compressedBytes;
         registryTables = tables;
         supplements = counts;
         state = counts.skipped() == 0 ? "complete" : "partial";
-        lastSuccess = Instant.now().toString();
+        lastSuccess = success;
         failure = "none";
     }
 

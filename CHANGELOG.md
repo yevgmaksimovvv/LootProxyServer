@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-Version 0.2.0-rc.3 is under review. The published rc.2 kit is unchanged.
-
 ## 0.2.0-rc.3
 
 ### Paper and Fabric
@@ -21,11 +17,13 @@ Version 0.2.0-rc.3 is under review. The published rc.2 kit is unchanged.
 - Separate reload and synchronization measurements. Replay raw performance samples against reviewed reference data for certification.
 - Check release intent before building for publication and require an explicit stable publication mode.
 - Verify the target commit and the certificate from the same workflow run before publishing.
-- Document the rc.2 download, verification, installation and rollback path.
+- Document installation, verification and rollback for the rc.3 kit.
 
 ### Known limits
 
-- Rebuilds still run on the server thread and can pause ticks. Large snapshots or simultaneous requests can exceed the client's 30-second timeout.
+- **Datapack reloads can pause gameplay.** Schedule `/minecraft:reload` during maintenance with players offline. The bridge rebuilds loot data on the server thread. Wait for a successful snapshot in `/lootproxy status` before players reconnect to refresh JEI.
+- Two [controlled trials](https://github.com/yevgmaksimovvv/LootProxyServer/issues/55#issuecomment-7878917136) recorded reload ticks of 1.563 s and 1.166 s. A [stress test](https://github.com/yevgmaksimovvv/LootProxyServer/issues/56#issuecomment-7878921003) recorded a 40.923 s tick including 21.554 s of snapshot work. The server and ten client processes shared a host, so the test cannot isolate the bridge's contribution or predict a production pause.
+- Large snapshots or simultaneous requests can exceed the client's 30-second timeout.
 - A completed transfer can contain partial data. Arbitrary plugin rewards are outside the bridge's scope.
 - Hosted performance results do not certify a release.
 

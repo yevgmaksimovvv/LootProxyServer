@@ -3,16 +3,6 @@ name: Performance runner
 on:
   workflow_call:
     inputs:
-      reference:
-        description: Collect one independent historical reference without certification.
-        required: false
-        type: boolean
-        default: false
-      certify:
-        description: Strict paired certification on the approved controlled runner.
-        required: false
-        type: boolean
-        default: false
       cache_write:
         description: Permit the trusted main benchmark cache writer.
         required: false
@@ -42,21 +32,12 @@ permissions:
 
 jobs:
   benchmark:
-    # Only the trusted main dispatch can enter the restricted runner group.
-    if: >-
-      (!inputs.certify && !inputs.reference) ||
-      (inputs.certify != inputs.reference && inputs.cache_disabled && !inputs.cache_write &&
-       github.event_name == 'workflow_dispatch' && github.repository_id == '1482597314' &&
-       github.ref == 'refs/heads/main' && github.ref_protected && inputs.candidate_sha == github.sha &&
-       vars.LOOTPROXY_CERTIFICATION_RUNNER != '' && vars.LOOTPROXY_CERTIFICATION_IMAGE != '' &&
-       ((inputs.certify && github.workflow_ref == format('{0}/.github/workflows/performance-certification.yml@refs/heads/main', github.repository)) ||
-        (inputs.reference && github.workflow_ref == format('{0}/.github/workflows/performance-reference.yml@refs/heads/main', github.repository))))
-    runs-on: ${{ fromJSON((inputs.certify || inputs.reference) && '{"group":"lootproxy-performance","labels":"lootproxy-performance"}' || '["ubuntu-26.04"]') }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON((inputs.certify || inputs.reference) && '["paired"]' || '["paired","1","2","5","10"]') }}
+        scenario: ["paired", "1", "2", "5", "10"]
     steps:
       - name: Record early runner identity and job budget
         env:
@@ -68,25 +49,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/lootproxy-diagnostics"
           printf 'ImageOS=%s\nImageVersion=%s\nRunnerOS=%s\nRunnerArch=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$RUNNER_OS" "$RUNNER_ARCH" > "$RUNNER_TEMP/lootproxy-diagnostics/runner.txt"
           printf 'Candidate=%s\nScenario=%s\nRunID=%s\nAttempt=%s\nCacheMode=%s\n' "$CANDIDATE_SHA" "$SCENARIO" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$CACHE_MODE" >> "$RUNNER_TEMP/lootproxy-diagnostics/runner.txt"
-
-      - name: Verify approved controlled runner
-        id: admission
-        if: inputs.certify || inputs.reference
-        env:
-          APPROVED_RUNNER: ${{ vars.LOOTPROXY_CERTIFICATION_RUNNER }}
-          APPROVED_IMAGE: ${{ vars.LOOTPROXY_CERTIFICATION_IMAGE }}
-          ACTUAL_RUNNER: ${{ runner.name }}
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: |
-          set -euo pipefail
-          test "$RUNNER_ENVIRONMENT" = self-hosted
-          test "$RUNNER_OS" = Linux
-          [[ "$APPROVED_RUNNER" =~ ^[a-zA-Z0-9._-]+$ ]]
-          [[ "$APPROVED_IMAGE" =~ ^[a-zA-Z0-9._-]+$ && "$APPROVED_IMAGE" != unknown && "$APPROVED_IMAGE" != local ]]
-          test "$ACTUAL_RUNNER" = "$APPROVED_RUNNER"
-          test "${ImageVersion:-}" = "$APPROVED_IMAGE"
-          test -z "$(find . -mindepth 1 -maxdepth 1 -print -quit)"
-          printf 'Controlled runner: %s (%s)\n' "$ACTUAL_RUNNER" "$ImageVersion"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,7 +116,7 @@ jobs:
       - name: Verify partial evidence on a stalled synthetic client
         id: stalled-client
         timeout-minutes: 1
-        if: ${{ !inputs.certify && matrix.scenario == '10' }}
+        if: ${{ matrix.scenario == '10' }}
         env:
           LOOTPROXY_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           LOOTPROXY_CACHE_MODE: ${{ inputs.cache_disabled && 'disabled' || 'enabled' }}
@@ -167,7 +129,7 @@ jobs:
           python3 scripts/test_performance_diagnostics.py --verify "$RUNNER_TEMP/lootproxy-stalled-client" --status "$status"
 
       - name: Upload stalled synthetic client evidence
-        if: ${{ always() && steps.stalled-client.outcome != 'skipped' && !inputs.certify && matrix.scenario == '10' }}
+        if: ${{ always() && steps.stalled-client.outcome != 'skipped' && matrix.scenario == '10' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stalled-client-diagnostics
@@ -198,19 +160,13 @@ jobs:
           exit "$status"
 
       - name: Evaluate operational and statistical evidence
-        if: ${{ !cancelled() && (!(inputs.reference || inputs.certify) || steps.admission.outcome == 'success') }}
+        if: ${{ !cancelled() }}
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           SCENARIO: ${{ matrix.scenario }}
-          CERTIFY: ${{ inputs.certify }}
-          REFERENCE: ${{ inputs.reference }}
         run: |
           set -euo pipefail
-          if [[ "$CERTIFY" == true ]]; then
-            python3 scripts/performance_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA" --budget docs/performance-certification-budget.json --require-calibrated
-          elif [[ "$REFERENCE" == true ]]; then
-            python3 scripts/performance_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA"
-          elif [[ "$SCENARIO" == paired ]]; then
+          if [[ "$SCENARIO" == paired ]]; then
             results=performance-results
             budget=docs/performance-budget.json
             python3 scripts/performance_evaluator.py --results "$results" --candidate-sha "$CANDIDATE_SHA" --budget "$budget"
@@ -230,53 +186,12 @@ jobs:
             python3 scripts/concurrency_evaluator.py --results performance-results --candidate-sha "$CANDIDATE_SHA" --count "$SCENARIO"
           fi
 
-      - name: Collect reviewed reference inputs without certification
-        if: inputs.reference
-        env:
-          APPROVED_RUNNER: ${{ vars.LOOTPROXY_CERTIFICATION_RUNNER }}
-          APPROVED_IMAGE: ${{ vars.LOOTPROXY_CERTIFICATION_IMAGE }}
-          RUNNER_NAME: ${{ runner.name }}
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          LOOTPROXY_CACHE_MODE: disabled
-        run: |
-          python3 scripts/performance_reference.py collect --candidate "$GITHUB_SHA" --approved-runner "$APPROVED_RUNNER" --approved-image "$APPROVED_IMAGE"
-
-      - name: Bind strict PASS to the exact tested build artifact
-        if: inputs.certify
-        env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-          APPROVED_RUNNER: ${{ vars.LOOTPROXY_CERTIFICATION_RUNNER }}
-          ACTUAL_RUNNER: ${{ runner.name }}
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          LOOTPROXY_CERTIFICATION_IMAGE: ${{ vars.LOOTPROXY_CERTIFICATION_IMAGE }}
-        run: |
-          python3 scripts/performance_certification.py create --candidate "$CANDIDATE_SHA" --approved-runner "$APPROVED_RUNNER" --runner-name "$ACTUAL_RUNNER" --runner-environment "$RUNNER_ENVIRONMENT" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
-
-      - name: Upload the checked paired evidence
-        if: inputs.certify || inputs.reference
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ inputs.certify && 'statistical-certificate' || 'controlled-reference' }}
-          path: |
-            performance-results/${{ inputs.certify && 'certificate.json' || 'reference.json' }}
-            performance-results/evaluation.json
-            performance-results/trials.json
-            performance-results/network.json
-            performance-results/environment.json
-            performance-results/paper-build.json
-            performance-results/phases.json
-            performance-results/harness-exit-code.txt
-            performance-results/pair-*-ticks.tsv
-            performance-results/pair-*-rss.tsv
-          if-no-files-found: error
-
       - name: Upload performance evidence
-        if: ${{ always() && (!(inputs.reference || inputs.certify) || steps.admission.outcome == 'success') }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.certify && 'statistical-evidence' || (matrix.scenario == 'paired' && 'performance-evidence' || format('performance-evidence-{0}', matrix.scenario)) }}
+          name: ${{ matrix.scenario == 'paired' && 'performance-evidence' || format('performance-evidence-{0}', matrix.scenario) }}
           path: |
-            performance-results/certificate.json
             performance-results/concurrency.json
             performance-results/diagnostics.json
             performance-results/environment.json
@@ -303,7 +218,7 @@ jobs:
 
   aggregate:
     needs: benchmark
-    if: ${{ !inputs.certify && !inputs.reference && !cancelled() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

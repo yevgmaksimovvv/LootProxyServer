@@ -1,7 +1,9 @@
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from textwrap import dedent
 from unittest.mock import patch
 
 from ci_policy import GAME_JOBS, UNIT_TESTS, classify, determine, gate_failures, validate_docs
@@ -127,59 +129,91 @@ class StatisticalPolicyTests(unittest.TestCase):
         self.assertFalse(gate({"operational": {"status": "pass"}}))
 
 
-class ReleaseGateTests(unittest.TestCase):
-    def test_release_condition(self):
-        # Exercise the actual workflow guard with the documented default
-        # success() check, including the intentionally skipped docs ancestor.
-        root = Path(__file__).resolve().parents[1] / ".github/workflows"
-        self.assertNotIn("\n  release:\n", (root / "ci.yml").read_text())
-        workflow = (root / "performance-certification.yml").read_text()
-        job = workflow.split("\n  release:\n", 1)[1]
-        match = re.search(r"(?m)^    if: (.+)((?:\n      [^\n]+)*)", job)
-        condition = match.group(1)
-        if condition == ">-":
-            condition = " ".join(match.group(2).split())
-        if condition.startswith("${{") and condition.endswith("}}"):
-            condition = condition[3:-2].strip()
-        terms = [term.strip() for term in condition.split("&&")]
+class PrivateHandoffWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        workflow = (self.workflows / "performance-certification.yml").read_text()
+        header, jobs = workflow.split("\njobs:\n", 1)
+        self.header = header
+        self.jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", jobs))
+
+    def test_only_manual_handoff_inputs_are_available(self):
+        triggers = self.header.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^  ([\w-]+):", triggers), ["workflow_dispatch"])
+        inputs = dict(re.findall(r"(?ms)^      ([\w-]+):\n(.*?)(?=^      [\w-]+:\n|\Z)", triggers))
+        self.assertEqual(set(inputs), {"candidate_sha", "private_budget_sha256", "private_preflight", "publish"})
+        for key, default in (("private_preflight", "true"), ("publish", "false")):
+            with self.subTest(key=key):
+                self.assertIn(f"        default: {default}\n", inputs[key])
+                self.assertIn("        type: boolean\n", inputs[key])
+
+    def test_handoff_requires_the_closed_controller_job_inventory(self):
+        self.assertEqual(set(self.jobs), {"preflight", "build", "prepare-runtime", "integration-happy-path",
+                                          "integration-failure-recovery", "operational", "private-handoff",
+                                          "certification", "release"})
         dependencies = ("preflight", "build", "prepare-runtime", "integration-happy-path",
-                        "integration-failure-recovery", "operational", "certification")
-        self.assertIn("needs: [" + ", ".join(dependencies) + "]", job)
+                        "integration-failure-recovery", "operational")
+        for job, source in (("build", "build"), ("prepare-runtime", "runtime")):
+            self.assertIn("    needs: preflight\n", self.jobs[job])
+            self.assertIn(f"    uses: ./.github/workflows/{source}.yml\n", self.jobs[job])
 
-        def eligible(event, ref, results, cancelled, publish="true", private_preflight=False):
-            context = {"github.event_name": event, "github.ref": ref,
-                       "github.event.inputs.publish": publish,
-                       **{f"needs.{key}.result": value for key, value in results.items()}}
-            # In full-scope CI, docs is skipped, so implicit success() is false.
-            if "!cancelled()" not in terms:
-                return False
-            for term in terms:
-                if term == "!cancelled()":
-                    if cancelled:
-                        return False
-                elif term == "!inputs.private_preflight":
-                    if private_preflight:
-                        return False
-                else:
-                    equality = re.fullmatch(r"([\w.-]+) == '([^']+)'", term)
-                    self.assertIsNotNone(equality, term)
-                    if context[equality.group(1)] != equality.group(2):
-                        return False
-            return True
+        for job, scenario in (("integration-happy-path", "happy-path"),
+                              ("integration-failure-recovery", "failure-recovery")):
+            self.assertIn("    needs: [build, prepare-runtime]\n", self.jobs[job])
+            self.assertIn("    uses: ./.github/workflows/integration.yml\n", self.jobs[job])
+            self.assertIn(f"      scenario: {scenario}\n", self.jobs[job])
+        integration = (self.workflows / "integration.yml").read_text()
+        self.assertIn("""'["happy-path","transport"]'""", integration)
+        self.assertIn("    needs: [build, prepare-runtime]\n", self.jobs["operational"])
+        self.assertIn("    uses: ./.github/workflows/performance-run.yml\n", self.jobs["operational"])
 
-        good = dict.fromkeys(dependencies, "success")
-        self.assertTrue(eligible("workflow_dispatch", "refs/heads/main", good, False))
-        self.assertFalse(eligible("push", "refs/heads/main", good, False))
-        self.assertFalse(eligible("pull_request", "refs/heads/main", good, False))
-        self.assertFalse(eligible("workflow_dispatch", "refs/heads/other", good, False))
-        self.assertFalse(eligible("workflow_dispatch", "refs/heads/main", good, True))
-        self.assertFalse(eligible("workflow_dispatch", "refs/heads/main", good, False, "false"))
-        self.assertFalse(eligible("workflow_dispatch", "refs/heads/main", good, False, private_preflight=True))
-        for dependency in good:
-            for status in ("failure", "cancelled", "skipped"):
-                with self.subTest(dependency=dependency, status=status):
-                    self.assertFalse(eligible("workflow_dispatch", "refs/heads/main",
-                                              {**good, dependency: status}, False))
+        handoff = self.jobs["private-handoff"]
+        self.assertIn("    needs: [" + ", ".join(dependencies) + "]\n", handoff)
+        self.assertIn("    if: ${{ inputs.private_preflight && !inputs.publish && success() }}\n", handoff)
+        self.assertIn("HANDOFF_NEEDS: ${{ toJSON(needs) }}", handoff)
+        self.assertIn('scripts/performance_handoff.py ready --candidate "$CANDIDATE_SHA"', handoff)
+        self.assertIn("name: private-handoff", handoff)
+        self.assertIn("if-no-files-found: error", handoff)
+
+    def test_preflight_validates_the_trusted_dispatch_before_build(self):
+        preflight = self.jobs["preflight"]
+        guard = preflight.split("      - uses: actions/checkout@", 1)[0].split("        run: |\n", 1)[1]
+        env = dict(CANDIDATE_SHA="a"*40, GITHUB_SHA="a"*40, SELECTED_REF="refs/heads/main",
+                   PRIVATE_PREFLIGHT="true", PUBLISH="false", GITHUB_REPOSITORY_ID="1482597314",
+                   GITHUB_ACTOR="yevgmaksimovvv", GITHUB_TRIGGERING_ACTOR="yevgmaksimovvv",
+                   GITHUB_REF_PROTECTED="true", GITHUB_RUN_ATTEMPT="1")
+
+        def run(**overrides):
+            return subprocess.run(["bash", "-c", dedent(guard)], capture_output=True, text=True,
+                                  env=env | overrides, timeout=5)
+
+        self.assertEqual(run().returncode, 0)
+        for key, value in (("PRIVATE_PREFLIGHT", "false"), ("PUBLISH", "true")):
+            with self.subTest(input=key):
+                rejected = run(**{key: value})
+                self.assertEqual(rejected.returncode, 1)
+                self.assertIn(key.lower(), rejected.stdout + rejected.stderr)
+        for key in env.keys() - {"PRIVATE_PREFLIGHT", "PUBLISH"}:
+            with self.subTest(identity=key):
+                self.assertNotEqual(run(**{key: "unexpected"}).returncode, 0)
+        self.assertIn("scripts/validate_pins.py", preflight)
+        self.assertIn('scripts/performance_handoff.py preflight --candidate "$CANDIDATE_SHA"', preflight)
+
+    def test_disabled_modes_fail_without_artifacts_or_token_permissions(self):
+        for job, condition, guidance in (
+            ("certification", "!inputs.private_preflight", "private_preflight"),
+            ("release", "inputs.publish", "publish"),
+        ):
+            with self.subTest(job=job):
+                body = self.jobs[job]
+                self.assertIn("    if: ${{ " + condition + " }}\n", body)
+                self.assertIn("    permissions: {}\n", body)
+                self.assertNotRegex(body, r"(?m)^    (name|needs|continue-on-error|environment):")
+                self.assertNotIn("uses:", body)
+                script = dedent(body.split("        run: |\n", 1)[1])
+                refused = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=5)
+                self.assertEqual(refused.returncode, 1)
+                self.assertIn(guidance, refused.stdout + refused.stderr)
 
 
 if __name__ == "__main__":

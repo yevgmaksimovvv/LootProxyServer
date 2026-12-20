@@ -1,29 +1,24 @@
-name: Controlled performance certification
+name: Prepare private performance handoff
 
 on:
   workflow_dispatch:
     inputs:
       candidate_sha:
-        description: Exact current main SHA to validate and certify.
+        description: Exact current main SHA to validate for private handoff.
         required: true
         type: string
-      publication_mode:
-        description: Stable explicitly marks a stable version as Latest. Ignored for dry runs.
-        type: choice
-        options: [prerelease, stable]
-        default: prerelease
       publish:
-        description: Publish a new version only after all checks and certification pass.
+        description: Must be false. Publication is unavailable in this workflow.
         required: false
         default: false
         type: boolean
       private_preflight:
-        description: Validate and prepare an owner-only private dry-run handoff without publication.
+        description: Must be true. Prepare the owner-only private dry-run handoff.
         required: false
-        default: false
+        default: true
         type: boolean
       private_budget_sha256:
-        description: Independently reviewed SHA-256 of the committed private budget. Required for private preflight.
+        description: Required reviewed SHA-256 of the committed private budget.
         required: false
         type: string
 
@@ -46,47 +41,29 @@ jobs:
           PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
+          if [[ "$PRIVATE_PREFLIGHT" != true ]]; then
+            echo "Set private_preflight=true to prepare the private performance handoff." >&2
+            exit 1
+          fi
+          if [[ "$PUBLISH" != false ]]; then
+            echo "Set publish=false. This workflow cannot publish releases." >&2
+            exit 1
+          fi
           test "$SELECTED_REF" = refs/heads/main
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$CANDIDATE_SHA" = "$GITHUB_SHA"
-          if [[ "$PRIVATE_PREFLIGHT" == true ]]; then
-            test "$PUBLISH" = false
-            test "$GITHUB_REPOSITORY_ID" = 1482597314
-            test "$GITHUB_ACTOR" = yevgmaksimovvv
-            test "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_ACTOR"
-            test "$GITHUB_REF_PROTECTED" = true
-            test "$GITHUB_RUN_ATTEMPT" = 1
-          fi
+          test "$GITHUB_REPOSITORY_ID" = 1482597314
+          test "$GITHUB_ACTOR" = yevgmaksimovvv
+          test "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_ACTOR"
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
 
-      - name: Check release intent before the controlled build
-        if: ${{ inputs.publish && !inputs.private_preflight }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MODE: ${{ inputs.publication_mode }}
-        run: |
-          set -euo pipefail
-          version="$(python3 scripts/release_version.py)"
-          python3 scripts/release_candidate.py --version "$version" --candidate "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --mode "$MODE"
-
-      - name: Require approved runner and reviewed controlled references
-        if: ${{ !inputs.private_preflight }}
-        env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-          APPROVED_RUNNER: ${{ vars.LOOTPROXY_CERTIFICATION_RUNNER }}
-          LOOTPROXY_CERTIFICATION_IMAGE: ${{ vars.LOOTPROXY_CERTIFICATION_IMAGE }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          python3 scripts/validate_pins.py
-          python3 scripts/performance_certification.py preflight --candidate "$CANDIDATE_SHA" --approved-runner "$APPROVED_RUNNER"
-
       - name: Require the reviewed private preflight before building
-        if: inputs.private_preflight
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           BUDGET_SHA256: ${{ inputs.private_budget_sha256 }}
@@ -135,16 +112,17 @@ jobs:
       artifact_name: ${{ needs.build.outputs.artifact_name }}
       runtime_artifact_name: LootProxyServer-runtime
 
+  # The private controller verifies that this job and release are skipped.
   certification:
     if: ${{ !inputs.private_preflight }}
-    needs: [preflight, build, prepare-runtime, integration-happy-path, integration-failure-recovery, operational]
-    uses: ./.github/workflows/performance-run.yml
-    with:
-      certify: true
-      cache_disabled: true
-      candidate_sha: ${{ needs.build.outputs.candidate_sha }}
-      artifact_name: ${{ needs.build.outputs.artifact_name }}
-      runtime_artifact_name: LootProxyServer-runtime
+    runs-on: ubuntu-26.04
+    permissions: {}
+    timeout-minutes: 1
+    steps:
+      - name: Reject public certification
+        run: |
+          echo "Public certification is unavailable. Set private_preflight=true for the private handoff." >&2
+          exit 1
 
   private-handoff:
     needs: [preflight, build, prepare-runtime, integration-happy-path, integration-failure-recovery, operational]
@@ -184,43 +162,12 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: >-
-      ${{ !cancelled() && !inputs.private_preflight && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-          github.event.inputs.publish == 'true' && needs.preflight.result == 'success' &&
-          needs.build.result == 'success' && needs.prepare-runtime.result == 'success' &&
-          needs.integration-happy-path.result == 'success' && needs.integration-failure-recovery.result == 'success' &&
-          needs.operational.result == 'success' && needs.certification.result == 'success' }}
-    needs: [preflight, build, prepare-runtime, integration-happy-path, integration-failure-recovery, operational, certification]
+    if: ${{ inputs.publish }}
     runs-on: ubuntu-26.04
-    environment: performance-release
-    permissions:
-      contents: write
+    permissions: {}
+    timeout-minutes: 1
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.candidate_sha }}
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: LootProxyServer-build
-          path: .
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: statistical-certificate
-          path: certification-evidence
-
-      - name: Publish only the operationally validated and certified artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-          MODE: ${{ inputs.publication_mode }}
-          LOOTPROXY_CERTIFICATION_RUNNER: ${{ vars.LOOTPROXY_CERTIFICATION_RUNNER }}
-          LOOTPROXY_CERTIFICATION_IMAGE: ${{ vars.LOOTPROXY_CERTIFICATION_IMAGE }}
+      - name: Reject publication
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
-          version="$(python3 scripts/release_version.py)"
-          python3 scripts/release_candidate.py --version "$version" --candidate "$CANDIDATE_SHA" --repo "$GITHUB_REPOSITORY" --certificate-dir certification-evidence --mode "$MODE" --publish
+          echo "Publication is unavailable in this workflow. Set publish=false for the private handoff." >&2
+          exit 1

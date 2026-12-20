@@ -208,7 +208,7 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(stderr.getvalue(), "")
         self.assertEqual(read_json(out), self.ready())
 
-    def test_workflow_gates_private_and_public_jobs_separately(self):
+    def test_workflow_binds_handoff_to_its_prerequisites(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
         workflow = (workflows / "performance-certification.yml").read_text(encoding="utf-8")
         job = workflow.split("\n  private-handoff:\n", 1)[1].split("\n  release:\n", 1)[0]
@@ -218,8 +218,10 @@ class HandoffTests(unittest.TestCase):
         self.assertNotIn("secrets.", job)
         self.assertNotIn("GH_TOKEN", job)
         self.assertIn("certification:\n    if: ${{ !inputs.private_preflight }}", workflow)
-        self.assertIn("release:\n    if: >-\n      ${{ !cancelled() && !inputs.private_preflight", workflow)
-        self.assertIn("inputs.publish && !inputs.private_preflight", workflow)
+        release = workflow.split("\n  release:\n", 1)[1]
+        self.assertIn("    if: ${{ inputs.publish }}", release)
+        self.assertIn("    permissions: {}", release)
+        self.assertNotIn("GH_TOKEN", release)
         self.assertIn("build:\n    needs: preflight", workflow)
         self.assertIn('["happy-path","transport"]', (workflows / "integration.yml").read_text(encoding="utf-8"))
 

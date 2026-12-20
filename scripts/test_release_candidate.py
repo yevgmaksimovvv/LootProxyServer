@@ -8,10 +8,19 @@ import unittest
 from unittest.mock import patch, Mock
 
 from ci_artifact import create_manifest, expected_artifacts, PINNED_UPSTREAM_REVISION
-from release_candidate import api, main, tag_target
+from release_candidate import api, download_asset, main, tag_target
 
 
 class ReleaseIdentityTests(unittest.TestCase):
+    @patch.dict(os.environ, {"GH_HOST": "mirror.invalid"})
+    def test_metadata_and_downloads_use_the_reviewed_host(self):
+        with patch("release_candidate.subprocess.run", return_value=Mock(returncode=0, stdout="{}")) as run:
+            api("owner/repo", "git/ref/heads/main")
+            self.assertEqual(run.call_args.args[0][:4], ["gh", "api", "--hostname", "github.com"])
+        with patch("release_candidate.subprocess.check_output", return_value=b"data") as command:
+            download_asset("owner/repo", 123)
+            self.assertEqual(command.call_args.args[0][:4], ["gh", "api", "--hostname", "github.com"])
+
     def test_existing_lightweight_tag(self):
         with patch("release_candidate.api", return_value={"object": {"type": "commit", "sha": "a"*40}}):
             self.assertEqual(tag_target("owner/repo", "v1"), "a"*40)
@@ -117,13 +126,15 @@ class PublicationTests(unittest.TestCase):
     def create(self, command, check):
         self.assertTrue(check)
         if command[1] == "api":
-            self.assertEqual(command, ["gh", "api", "--method", "POST", "repos/owner/repo/git/refs",
+            self.assertEqual(command, ["gh", "api", "--hostname", "github.com", "--method", "POST",
+                                       "repos/owner/repo/git/refs",
                                        "-f", "ref=refs/tags/v" + self.version, "-f",
                                        "sha=" + self.candidate, "--silent"])
             self.assertIsNone(self.tag)
             self.tag = self.candidate
             return
         self.assertEqual(self.tag, self.candidate)
+        self.assertEqual(command[command.index("--repo") + 1], "github.com/owner/repo")
         self.assertIn("--verify-tag", command)
         self.assertEqual(command[:4], ["gh", "release", "create", "v" + self.version])
         self.assertEqual(command[command.index("--target") + 1], self.candidate)
@@ -327,6 +338,7 @@ class PublicationTests(unittest.TestCase):
         self.assertIn("failed", self.record.call_args.args[0])
         self.assertEqual(self.run.call_count, 2)
 
+    @patch.dict(os.environ, {"GH_HOST": "mirror.invalid"})
     def test_fresh_rc_notes_and_evidence(self):
         self.invoke()
         self.verify.assert_called_once_with(self.root, self.root / "evidence", self.candidate,

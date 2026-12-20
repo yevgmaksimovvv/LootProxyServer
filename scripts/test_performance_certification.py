@@ -74,7 +74,7 @@ class CertificationTests(unittest.TestCase):
         self.assertEqual(set(certificate["evidence_sha256"]), set(PAIRED_FILES))
         self.assertEqual(len(certificate["evidence_sha256"]), 19)
         self.assertEqual(self.verify(), certificate)
-        # release_candidate calls this interface with the current Actions attempt in the environment.
+        # Replay the legacy certificate format with an explicit Actions attempt.
         with patch.dict("os.environ", {"GITHUB_RUN_ATTEMPT": self.run_attempt}):
             self.assertEqual(verify_certificate(self.root, self.evidence, self.budget, self.candidate,
                                                 self.run_id, self.runner), certificate)

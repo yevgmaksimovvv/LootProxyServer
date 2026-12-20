@@ -150,8 +150,9 @@ jobs:
             duration_seconds=$(($(date -u +%s) - GATE_STARTED_AT))
             echo "End-to-end fast-gate duration: ${duration_seconds}s" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          export JOB_RESULTS="$(python3 -c 'import json, os; print(json.dumps({k: v["result"] for k, v in json.loads(os.environ["JOB_RESULTS"]).items()}))')"
+          JOB_RESULTS="$(python3 -c 'import json, os; print(json.dumps({k: v["result"] for k, v in json.loads(os.environ["JOB_RESULTS"]).items()}))')"
+          export JOB_RESULTS
           python3 scripts/ci_policy.py gate
 
-  # Release publication is exclusively handled by performance-certification.yml.
+  # The owner verifies both runs locally before publication.
   # Hosted operational PASS does not certify performance.

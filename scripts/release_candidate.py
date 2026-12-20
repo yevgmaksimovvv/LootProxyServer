@@ -12,7 +12,7 @@ from release_authorization import verify_authorization
 
 
 def api(repo, endpoint):
-    proc = subprocess.run(["gh", "api", f"repos/{repo}/{endpoint}"], text=True, capture_output=True)
+    proc = subprocess.run(["gh", "api", "--hostname", "github.com", f"repos/{repo}/{endpoint}"], text=True, capture_output=True)
     if proc.returncode:
         # Only a confirmed 404 permits a new tag; authentication/transport errors are fatal.
         if re.fullmatch(r"gh: [^\n]+ \(HTTP 404\)", proc.stderr.strip()):
@@ -57,7 +57,7 @@ def require_main(repo, candidate):
 def download_asset(repo, asset_id):
     if type(asset_id) is not int or asset_id <= 0:
         raise RuntimeError("Invalid release asset ID")
-    return subprocess.check_output(["gh", "api", f"repos/{repo}/releases/assets/{asset_id}",
+    return subprocess.check_output(["gh", "api", "--hostname", "github.com", f"repos/{repo}/releases/assets/{asset_id}",
                                     "-H", "Accept: application/octet-stream"], timeout=60)
 
 
@@ -216,12 +216,12 @@ def release(args):
         return
     # Creating a ref fails atomically if another writer took the name. Never
     # update or delete a tag, even if a later check or asset upload fails.
-    subprocess.run(["gh", "api", "--method", "POST", f"repos/{args.repo}/git/refs",
+    subprocess.run(["gh", "api", "--hostname", "github.com", "--method", "POST", f"repos/{args.repo}/git/refs",
                     "-f", f"ref=refs/tags/{tag}", "-f", f"sha={args.candidate}", "--silent"], check=True)
     require_main(args.repo, args.candidate)
     if tag_target(args.repo, tag) != args.candidate or api(args.repo, f"releases/tags/{tag}") is not None:
         raise RuntimeError(f"Publication conflict after reserving {tag}. Check the tag and release.")
-    subprocess.run(["gh", "release", "create", tag, *assets, "--repo", args.repo, "--verify-tag",
+    subprocess.run(["gh", "release", "create", tag, *assets, "--repo", "github.com/" + args.repo, "--verify-tag",
                     "--target", args.candidate, *mode, "--title", f"LootProxyServer {args.version}",
                     "--notes", body], check=True)
     check_remote(*identity, published={Path(p).name: manifest["artifacts"][p] for p in assets})

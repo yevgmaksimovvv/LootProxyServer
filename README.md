@@ -63,7 +63,7 @@ gradle -p upstream :aci:common:jar :ali:common:jar :aci:fabric:shadowJar :ali:fa
 gradle -p native build --dependency-verification strict
 ```
 
-The build checks Native and Fabric tooltip codecs in separate JVMs and runs Java tests and PMD, CPD and SpotBugs checks for project-owned code. The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The release workflow checks all JAR checksums, bundled class namespaces and retained license texts.
+The build checks Native and Fabric tooltip codecs in separate JVMs and runs Java tests and PMD, CPD and SpotBugs checks for project-owned code. The Paper plugin and agent are built in `native/build/libs/` and `native/agent/build/libs/`. The build checks JAR checksums, bundled class namespaces and retained license texts. Maintainers follow the [local release procedure](docs/distribution.md#verify-and-publish-a-candidate).
 
 Run the script tests independently of the Java build with Python 3.11 or newer. Use `python3` in the command below if it points to a supported version:
 

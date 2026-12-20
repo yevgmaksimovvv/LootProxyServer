@@ -32,7 +32,7 @@ These are simulated ideal bounds, not network throughput measurements. At 16 MiB
 
 ## Interpretation
 
-Use the generated paired-trial report for measured variability and the network JSON for the actual tested envelope. CI hardware, software rendering, loopback transport, idle flat world, finite fixture complexity, and short sampling windows limit generalization. No wall-clock performance threshold is asserted. An overlapping-request or integrity failure is reported rather than silently relaxing the test. Before changing the sender, investigate whether real snapshots approach the timeout envelope; consider a separately reviewed scheduling or retry strategy only if measured workload justifies it.
+Use the generated paired-trial report for measured variability and the network JSON for the actual tested envelope. CI hardware, software rendering, loopback transport, idle flat world, finite fixture complexity, and short sampling windows limit generalization. An overlapping-request or integrity failure is reported rather than silently relaxing the test. Before changing the sender, investigate whether real snapshots approach the timeout envelope; consider a separately reviewed scheduling or retry strategy only if measured workload justifies it.
 
 ## Regression evidence policy
 
@@ -50,7 +50,7 @@ leg (1/2/5/10) must succeed for both fixtures, with consistent fixture identity
 across the matrix. Missing, invalid, failed, cancelled or unexpectedly
 skipped legs fail closed.
 
-| Operational | Statistical | Hosted merge gate | Controlled certification |
+| Operational | Statistical | Hosted merge gate | Private controlled measurement |
 | --- | --- | --- | --- |
 | PASS | PASS | PASS | Eligible |
 | PASS | NOISY | PASS | Inconclusive |
@@ -75,36 +75,9 @@ replays of the original archived artifacts.
 
 ### Controlled certification and publication
 
-The [approved private route](controlled-runner.md#verified-private-route) uses a [reviewed pair of references](calibration.md#reference-set-of-19-december-2026) for the v3 guest. Each dry run needs a fresh public handoff for a different candidate. Follow [private calibration and replay](calibration.md#private-controller-evidence). The private route has no publication capability.
+Require successful full CI on the exact current public main SHA. Dispatch the [public handoff](../.github/workflows/performance-certification.yml) for that SHA and collect a fresh dry run on the [approved private guest](controlled-runner.md#verified-private-route). Follow [private calibration and replay](calibration.md#private-controller-evidence) for both runs. The [reviewed budget](calibration.md#reproduce-the-decision) checks seven metrics. Reload tick exceedances remain separate diagnostics.
 
-The [controlled certification workflow](../.github/workflows/performance-certification.yml) supports an explicitly nonpublishing public handoff with `private_preflight: true` and `publish: false`. On the separate organization route, dispatch on protected main with its exact current commit SHA. The default `publish: false` performs a dry run. This route remains inactive pending approval of the [organization runner](controlled-runner.md#organization-workflow-prerequisites) and a reviewed organization budget.
-
-Only the organization route can publish. An authorized `publish: true` run checks the version, tag and current main SHA before building. It requires the complete hosted operational matrix, all integration checks and a fresh calibrated statistical PASS on the approved controlled runner. Publication verifies that run's certificate and paired evidence against its exact build manifest and budget. The default publication mode is `prerelease`. Choose `stable` explicitly to publish a stable release and mark it Latest.
-
-Complete these steps before a controlled run on that route.
-
-1. Establish [controlled runner isolation](controlled-runner.md) and run the
-   read-only identity probe. Require a fresh Linux worker, protected main
-   and the approved runner and image variables. Limit the organization
-   policy to the reviewed workflow paths on main. Keep ordinary CI and
-   pull requests on hosted machines.
-2. Use [reference collection](../.github/workflows/performance-reference.yml)
-   for each independently reviewed main commit. This manual workflow has
-   read access and requests one cold paired job. It compares the runner and
-   image before checkout, records a `controlled-reference` artifact and
-   cannot publish or issue a certificate. Inspect the run ID, attempt,
-   source, immutable build, toolchain, fixture and raw series. Record the
-   reference digest separately from the downloaded archive.
-3. Review at least two historical reference commits and distinct runs on the
-   same approved machine profile. Follow the [calibration procedure](calibration.md).
-   Never use the release candidate itself or shared hosted results to
-   calibrate the budget. Protect the performance-release environment with
-   independent approval and main-only deployment before any publication.
-
-Only then dispatch certification for an exact main candidate. Any absent
-runner, missing configuration, NOISY, UNCALIBRATED, REGRESSION, INVALID,
-failed operational check or certificate mismatch prevents new publication.
-Keep prior releases and immutable tags unchanged.
+The [local release gate](distribution.md#verify-and-publish-a-candidate) authenticates both attempts and replays the private evidence against the exact public build and reviewed budget. Missing evidence, failed operational checks or any statistical outcome other than a calibrated PASS blocks publication. The owner publishes from the verified checkout.
 
 The [reference audit](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48821341591/job/150110699474) confirmed identical fixture digest, JDK, upstream and JVM flags, but different Intel and AMD runner CPU models. The two comparable AMD runs measured median paired startup overhead of 2707/2839ms, reload 1281/1338ms, p95 MSPT delta 0.034/0.044ms and timeout margin 29.278/29.340s. These are references, not reviewed regression budgets. Do not compare historical timings across incompatible CPU/image identities or silently change the reference.
 

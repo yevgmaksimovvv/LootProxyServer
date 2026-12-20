@@ -5,7 +5,7 @@
 
 Independent [Advanced Loot Info](https://github.com/yanny7/AdvancedLootInfo) server support for Paper. The bridge reads the active Minecraft loot registry, including datapack overrides, and sends ALI's original loot tree to Fabric clients. The upstream mod provides the JEI interface, probability calculations, conditions and tooltips.
 
-**[Download v0.2.0-rc.2 for testing](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.2.0-rc.2)** with its [SHA256SUMS](https://github.com/yevgmaksimovvv/LootProxyServer/releases/download/v0.2.0-rc.2/SHA256SUMS). Use all four JARs from that tag. [v0.1.0](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.1.0) is the incompatible legacy line with a separate server plugin and client mod.
+**[Download from GitHub Releases](https://github.com/yevgmaksimovvv/LootProxyServer/releases)** · [Install and verify v0.2.0](docs/install.md#install-v020). Choose the release marked `v0.2.0` and download all seven files from that release together. For earlier builds, follow the [rc.3](docs/install.md#install-v020-rc3) or [rc.2](docs/install.md#install-v020-rc2) guide. [v0.1.0](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.1.0) is the incompatible legacy line with a separate server plugin and client mod.
 
 Players can look up drops from the connected server in JEI, including chance and conditions from server datapacks. Crafting recipe sync is separate. A local loot viewer alone cannot read those server overrides.
 
@@ -17,7 +17,7 @@ Players can look up drops from the connected server in JEI, including chance and
 
 ## Compatibility
 
-Paper 26.3 is the supported target. The published rc.2 kit was smoke-tested on Paper 26.3 build 272 with Java 25.
+Use Paper 26.3 build 272 with Java 25. The bridge checks its target and the plugin and agent fingerprints at startup.
 
 | Component | Version |
 | --- | --- |
@@ -30,17 +30,17 @@ Paper 26.3 is the supported target. The published rc.2 kit was smoke-tested on P
 | JEI | 31.24.0.132 |
 | MezzConfig | 0.7.1 |
 
-The rc.2 smoke test also used [JReiProxyServer 26.3.1](https://github.com/VanillaChan6571/JReiServerProxy), an optional recipe proxy.
+The second integration profile adds [JReiProxyServer 26.3.1](https://github.com/VanillaChan6571/JReiServerProxy), an optional recipe proxy.
 
 ## Installation
 
-Follow the [rc.2 installation, verification and rollback guide](docs/install.md#install-v020-rc2). If you have an rc.3 kit, use the [rc.3 instructions](docs/install.md#install-v020-rc3). On Paper, install Native in `plugins/` and Access in `lib/`. Add Access as a Java agent before `-jar` and fully restart the server.
+Follow the [v0.2.0 installation, verification and rollback guide](docs/install.md#install-v020). On Paper, install Native in `plugins/` and Access in `lib/`. Add Access as a Java agent before `-jar` and fully restart the server.
 
 On Fabric, use the bundled `AdvancedLootInfo-fabric-26.3-2.7.0.jar` and `AdvancedCoreInfo-fabric-26.3-1.7.0.jar` together with the dependencies in the compatibility table. The same-name ACI 1.7.0 from Modrinth uses a different tooltip format.
 
-For builds from current source, [verify the exact client pair and distribution](docs/distribution.md) before launch. See [server startup and snapshot status](docs/operators.md) for plugin and agent checks, partial data and recovery. The historical rc.2 files predate those checks.
+[Verify the exact client pair and distribution](docs/distribution.md) before launch. See [server startup and snapshot status](docs/operators.md) for plugin and agent checks, partial data and recovery.
 
-**Datapack reloads can pause the entire server.** During `/minecraft:reload`, LootProxyServer rebuilds its loot snapshot on the server thread. Two of three rc.3 trials with the bridge enabled exceeded the one-second diagnostic target. A shared-host test with ten clients recorded a 40.9-second tick and a 21.6-second rebuild. The cause of the full tick was not isolated. Test your datapacks on staging, schedule reloads in a maintenance window with players disconnected, and verify the new snapshot and affected JEI entries before reopening. [Measurement record](https://github.com/yevgmaksimovvv/LootProxyServer/issues/56#issuecomment-7878921003)
+**Datapack reloads can pause the entire server.** During `/minecraft:reload`, LootProxyServer rebuilds its loot snapshot on the server thread. A [shared-host test of rc.3](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/50627663404) with ten clients recorded a 70.2-second tick and a 24.4-second rebuild. These timings are examples, not upper bounds. The cause of the full tick was not isolated. Test your datapacks on staging, schedule reloads in a maintenance window with players disconnected, and verify the new snapshot and affected JEI entries before reopening. [Measurement record](https://github.com/yevgmaksimovvv/LootProxyServer/issues/56#issuecomment-7878921003)
 
 ## Scope
 
@@ -48,7 +48,7 @@ For builds from current source, [verify the exact client pair and distribution](
 - Block, entity, gameplay and trade categories use the upstream ALI engine and client.
 - Arbitrary plugin event-driven loot changes, command rewards and loader-specific integrations are not discovered automatically.
 - The server exposes loot information to compatible connected clients. Do not deploy where loot rules must remain secret.
-- Folia and other Minecraft versions are untested. See the [rc.2 limitations](docs/install.md#rc2-limitations) for known gaps in loot and tooltip coverage.
+- Folia and other Minecraft versions are untested. A successful transfer can still contain partial data. Check [snapshot status](docs/operators.md) and the [integration coverage matrix](docs/integration-coverage.md).
 
 ## Development
 

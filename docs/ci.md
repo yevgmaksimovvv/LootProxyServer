@@ -32,7 +32,19 @@ The canonical runtime/toolchain/upstream pins are checked by validate_pins.py. T
 
 The [review #48828706739](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/48828706739) reconciled 503 identical native artifacts plus nine independently source-checked metadata-only entries (512 pins), and 437 identical client artifacts plus seven source-checked entries (444 pins). Across both projects 118 direct/unique Maven artifacts were independently fetched and hash-matched. The exact Loom-generated net.minecraft:minecraft-merged-130c51ffa2:26.3 JAR is the only explicit exemption: its independent builds have different archive hashes; Loom merges Mojang input JARs verified using version metadata. No broad group or wildcard exemption. Locally built ALI/ACI and bridge JARs use the candidate manifest. Gradle does not verify changing SNAPSHOT dependencies or local/generated artifacts in the same way as immutable external artifacts; inherited spark-api:0.1-SNAPSHOT is a known limitation. The pinned upstream checkout's own dependency graph, Mojang assets and bootstrap downloads are governed by upstream/Loom/Paper rather than our native/client XML. Checksum pins provide integrity relative to reviewed bytes, not a universal proof of publisher signatures. See [Gradle verification](https://docs.gradle.org/9.7.1/userguide/dependency_verification.html) and [locking](https://docs.gradle.org/9.7.1/userguide/dependency_locking.html). Review provenance and changes before regenerating pins; never disable verification to obtain green CI.
 
-The pinned setup-gradle action is the only Gradle User Home cache. The build, happy-path, failure/recovery and benchmark jobs have separate cache keys; each writes its own key on trusted main. The benchmark and integration consumers exclude native build-cache data. Normal PRs and standalone performance remain read-only. For #15 measurements only, same-repository `ci-warm/*` PRs into the fixed `ci-warm-base/15` may prime their own merge-ref caches. They cannot populate main or unrelated PR caches. `ci-cold/*` bypasses Gradle and APT caches. Do not equate Gradle distribution or APT cache hits with Gradle User Home hits. The runner's preinstalled tools are not removed. Upstream's daemon setting is unchanged; no speculative configuration cache or new cache provider.
+The pinned setup-gradle action manages the Gradle User Home cache. Integration and benchmark jobs exclude native build-cache data.
+
+| CI job | Push to main | Ordinary PR | Same-repository warm PR for #15 |
+| --- | --- | --- | --- |
+| Build | Read/write | Read | Read/write |
+| Integration, happy-path | Read/write | Read | Read/write |
+| Integration, transport and failure-recovery | Read | Read | Read |
+| Performance, paired | Read/write | Read | Read |
+| Performance, 1/2/5/10 clients | Read | Read | Read |
+
+Only `ci-warm/*` PRs into `ci-warm-base/15` can prime their own merge-ref caches. They cannot populate main or unrelated PR caches. The same happy-path job owns APT writes. `ci-cold/*` disables Gradle and APT caches. Standalone performance and hosted certification prerequisites are read-only. Controlled benchmarks and the reference build disable caching.
+
+Do not equate Gradle distribution or APT cache hits with Gradle User Home hits. The runner's preinstalled tools are not removed. Upstream's daemon setting is unchanged; no speculative configuration cache or new cache provider.
 
 [Headless graphics](../.github/actions/setup-headless-graphics/action.yml) refreshes signed Ubuntu package indexes (targeted official updates/security when available, otherwise normal discovery), resolves the exact package plan and restores only matching .deb archives. Only the happy-path writer saves that shared APT key. Cache failures fall back to signed package acquisition; actual EGL, Mesa and Vulkan checks remain required.
 

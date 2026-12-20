@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Migrate from the legacy companion to the original Fabric ALI and ACI pair with JEI. Install Native and the matching Access agent together on Paper 26.3 build 272 with Java 25.
+- Include 17 supplemental loot resources and restore enchantment tooltips. Check the target and agent fingerprint at startup. Use `/lootproxy status` to inspect partial snapshots and transfers.
+- Skip a supplemental table if its input fails to close. Keep the published snapshot and generation intact if subsequent diagnostics fail.
+- Verify release assets against their SHA-256 digests. Check agent failures in separate JVMs, clean up smoke process groups and validate documentation anchors and multiline APT sources in CI.
+
+**Reload warning.** The server can pause for many seconds during `/minecraft:reload`. Test on staging and reload with players offline. Wait for a complete snapshot before reconnecting to refresh JEI. Large snapshots and concurrent requests can exceed the client timeout. Keep the previous server and client profiles for rollback.
+
 ## 0.2.0-rc.3
 
 ### Paper and Fabric

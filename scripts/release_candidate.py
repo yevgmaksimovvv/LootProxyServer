@@ -162,9 +162,9 @@ then restore the previous server configuration and matching client profile.
 
 
 def release(args):
-    from ci_artifact import release_version, verify_manifest
+    from ci_artifact import verify_manifest
+    from release_version import release_version
     if (not re.fullmatch(r"[0-9a-f]{40}", args.candidate)
-            or not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:-rc[.][0-9]+)?", args.version)
             or args.version != release_version(Path.cwd())):
         raise RuntimeError("Invalid or mismatched release identity")
     prerelease = args.mode == "prerelease"

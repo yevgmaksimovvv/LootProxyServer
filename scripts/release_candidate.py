@@ -1,10 +1,12 @@
 """Publish only a verified main candidate; never move an existing version tag."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 
 def api(repo, endpoint):
@@ -50,17 +52,67 @@ def require_main(repo, candidate):
         raise RuntimeError("The selected candidate is no longer the current main commit")
 
 
-def check_remote(repo, tag, candidate, prerelease):
-    target = tag_target(repo, tag)
-    existing = api(repo, f"releases/tags/{tag}")
-    require_main(repo, candidate)
-    if target is None and existing is None:
-        return False
-    if (target == candidate and existing is not None and existing.get("tag_name") == tag
-            and existing.get("draft") is False and existing.get("prerelease") is prerelease):
+def download_asset(repo, asset_id):
+    if type(asset_id) is not int or asset_id <= 0:
+        raise RuntimeError("Invalid release asset ID")
+    return subprocess.check_output(["gh", "api", f"repos/{repo}/releases/assets/{asset_id}",
+                                    "-H", "Accept: application/octet-stream"], timeout=60)
+
+
+def verify_existing(repo, tag, candidate, assets, digests):
+    from ci_artifact import PINNED_UPSTREAM_REVISION
+
+    def metadata(name):
+        data = download_asset(repo, assets[name]["id"])
+        if hashlib.sha256(data).hexdigest() != digests[name]:
+            raise RuntimeError(f"Unverified release metadata: {name}")
+        return data
+
+    sums = "".join(f"{digest}  {name}\n" for name, digest in sorted(digests.items()) if name != "SHA256SUMS")
+    if metadata("SHA256SUMS") != sums.encode():
+        raise RuntimeError("Remote SHA256SUMS does not match release assets")
+    manifest = json.loads(metadata("release-manifest.json"))
+    jars = {name: digest for name, digest in digests.items() if name.endswith(".jar")}
+    if (not isinstance(manifest, dict) or manifest.get("schema") != 1
+            or manifest.get("version") != tag[1:] or manifest.get("candidate_sha") != candidate
+            or manifest.get("repository") != repo or manifest.get("upstream_revision") != PINNED_UPSTREAM_REVISION
+            or not isinstance(manifest.get("jars"), list) or len(manifest["jars"]) != len(jars)
+            or {jar["name"]: jar["sha256"] for jar in manifest["jars"]} != jars):
+        raise RuntimeError("Remote manifest does not match the candidate and release assets")
+
+
+def check_remote(repo, tag, candidate, prerelease, *, published=None):
+    from ci_artifact import expected_artifacts
+    names = {Path(p).name for p in expected_artifacts(Path.cwd()) if p.startswith("dist/")}
+    for delay in (0, 1, 2, 4):
+        if delay:
+            time.sleep(delay)
+        target = tag_target(repo, tag)
+        existing = api(repo, f"releases/tags/{tag}")
+        require_main(repo, candidate)
+        if target is None and existing is None and published is None and not delay:
+            return False
+        if target == candidate and existing is None and published is not None:
+            continue
+        if (target != candidate or existing is None or existing.get("tag_name") != tag
+                or existing.get("draft") is not False or existing.get("prerelease") is not prerelease):
+            raise RuntimeError(f"Publication conflict for {tag} (target {target}, candidate {candidate}). "
+                               "Check the tag and release mode. Existing versions cannot be replaced.")
+        entries = existing.get("assets")
+        if not isinstance(entries, list) or len(entries) != len(names):
+            continue
+        assets = {entry["name"]: entry for entry in entries}
+        if set(assets) != names or any(a.get("state") != "uploaded" or not isinstance(a.get("digest"), str)
+                                       or not re.fullmatch(r"sha256:[0-9a-f]{64}", a["digest"])
+                                       for a in entries):
+            continue
+        digests = {name: asset["digest"][7:] for name, asset in assets.items()}
+        if published is None:
+            verify_existing(repo, tag, candidate, assets, digests)
+        elif digests != published:
+            raise RuntimeError("Uploaded assets differ from the verified distribution")
         return True
-    raise RuntimeError(f"Publication conflict for {tag} (target {target}, candidate {candidate}). "
-                       "Check the tag and release mode. Existing versions cannot be replaced.")
+    raise RuntimeError(f"Cannot confirm all uploaded files and SHA-256 digests for {tag}")
 
 
 def changes(version):
@@ -152,8 +204,7 @@ def release(args):
     subprocess.run(["gh", "release", "create", tag, *assets, "--repo", args.repo, "--verify-tag",
                     "--target", args.candidate, *mode, "--title", f"LootProxyServer {args.version}",
                     "--notes", body], check=True)
-    if not check_remote(*identity):
-        raise RuntimeError("Cannot confirm tag and release after creation")
+    check_remote(*identity, published={Path(p).name: manifest["artifacts"][p] for p in assets})
     record(f"Published {tag} ({args.mode}) for validated candidate {args.candidate}.")
 
 

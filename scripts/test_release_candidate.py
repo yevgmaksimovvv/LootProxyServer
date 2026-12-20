@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -49,6 +51,7 @@ class PublicationTests(unittest.TestCase):
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(self.root)
         self.prepare(self.version)
+        self.sleep = self.enterContext(patch("time.sleep"))
         self.head = self.candidate
         self.tag = self.release = None
         self.api = self.enterContext(patch("release_candidate.api", side_effect=self.github))
@@ -65,7 +68,29 @@ class PublicationTests(unittest.TestCase):
             file = Path(path)
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(path)
+        self.make_metadata()
         create_manifest(self.root, self.candidate, PINNED_UPSTREAM_REVISION)
+
+    def make_metadata(self):
+        def digest(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        dist = Path("dist")
+        manifest = {"schema": 1, "candidate_sha": self.candidate, "version": self.version,
+                    "repository": "owner/repo", "upstream_revision": PINNED_UPSTREAM_REVISION,
+                    "jars": [{"name": p.name, "sha256": digest(p)} for p in dist.glob("*.jar")]}
+        (dist / "release-manifest.json").write_text(json.dumps(manifest))
+        self.update_checksums()
+
+    def update_checksums(self):
+        files = sorted(Path("dist").iterdir())
+        checksums = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
+                            for p in files if p.name != "SHA256SUMS")
+        Path("dist/SHA256SUMS").write_text(checksums)
+        self.assets = [{"name": p.name, "state": "uploaded", "id": i,
+                        "digest": "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()}
+                       for i, p in enumerate(files, 1)]
+        self.downloads = {i: p.read_bytes() for i, p in enumerate(files, 1)}
 
     def github(self, repo, path):
         self.assertEqual(repo, "owner/repo")
@@ -91,7 +116,7 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(command[:4], ["gh", "release", "create", "v" + self.version])
         self.assertEqual(command[command.index("--target") + 1], self.candidate)
         self.tag = self.candidate
-        self.release = {"draft": False, "tag_name": "v" + self.version, "prerelease": "--prerelease" in command}
+        self.release = {"assets": self.assets, "draft": False, "tag_name": "v" + self.version, "prerelease": "--prerelease" in command}
 
     def invoke(self, mode="prerelease", publish=True, certificate=True):
         args = ["release_candidate.py", "--version", self.version, "--candidate", self.candidate,
@@ -114,12 +139,73 @@ class PublicationTests(unittest.TestCase):
             self.invoke(certificate=False)
         self.run.assert_not_called()
 
-    def test_existing_version_is_not_republished(self):
+    def existing(self):
         self.tag = self.candidate
-        self.release = {"tag_name": "v" + self.version, "draft": False, "prerelease": True}
-        self.invoke()
+        self.release = {"tag_name": "v" + self.version, "draft": False,
+                        "prerelease": True, "assets": self.assets}
+
+    def test_existing_version_is_not_republished(self):
+        self.existing()
+        next(Path("dist").glob("AdvancedCore*.jar")).write_bytes(b"different rebuild")
+        with patch("release_candidate.download_asset", side_effect=lambda repo, key: self.downloads[key]):
+            self.invoke()
         self.assertIn("Already published", self.record.call_args.args[0])
         self.run.assert_not_called()
+
+    def test_incomplete_remote_distribution_is_never_confirmed(self):
+        self.existing()
+        first, *rest = self.assets
+        for assets in ([], rest, self.assets + [dict(first, name="extra")],
+                       [rest[0], *rest], [dict(first, state="open"), *rest],
+                       [dict(first, digest=""), *rest], [dict(first, digest=None), *rest]):
+            self.release["assets"] = assets
+            with self.subTest(assets=assets), self.assertRaises(RuntimeError):
+                self.invoke()
+            self.run.assert_not_called()
+
+    def test_existing_metadata_must_match_remote_files_and_candidate(self):
+        for fault in ("jar", "manifest", "checksum", "download"):
+            self.prepare(self.version)
+            if fault == "manifest":
+                p = Path("dist/release-manifest.json")
+                p.write_text(p.read_text().replace(self.candidate, "b" * 40))
+                self.update_checksums()
+            elif fault == "jar":
+                next(Path("dist").glob("*.jar")).write_bytes(b"changed")
+                self.update_checksums()
+            elif fault == "checksum":
+                self.assets[0]["digest"] = "sha256:" + "c"*64
+            else:
+                self.downloads = dict.fromkeys(self.downloads, b"wrong bytes")
+            self.existing()
+            with (self.subTest(fault=fault), self.assertRaises(RuntimeError),
+                  patch("release_candidate.download_asset", side_effect=lambda repo, key: self.downloads[key])):
+                self.invoke()
+            self.run.assert_not_called()
+
+    def test_delayed_upload_is_rechecked_without_republishing(self):
+        def delayed(repo, path):
+            result = self.github(repo, path)
+            if result is self.release and result and not self.sleep.called:
+                return dict(result, assets=[])
+            return result
+        self.api.side_effect = delayed
+        self.invoke()
+        self.sleep.assert_called_once()
+        self.assertEqual(self.run.call_count, 2)
+
+    def test_created_release_requires_every_verified_build_digest(self):
+        for assets in ([], [dict(self.assets[0], digest="sha256:" + "f"*64), *self.assets[1:]]):
+            self.tag = self.release = None
+            self.run.reset_mock()
+            def corrupt(command, check):
+                self.create(command, check)
+                if self.release:
+                    self.release["assets"] = assets
+            self.run.side_effect = corrupt
+            with self.subTest(assets=assets), self.assertRaises(RuntimeError):
+                self.invoke()
+            self.assertEqual(self.run.call_count, 2)
 
     def test_conflicts_and_incomplete_releases(self):
         existing = {"tag_name": "v" + self.version, "draft": False, "prerelease": True}

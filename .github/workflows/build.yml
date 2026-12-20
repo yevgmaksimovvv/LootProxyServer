@@ -50,10 +50,15 @@ jobs:
           ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
 
-      - name: Verify candidate checkout
+      - name: Verify candidate checkout and release version
+        id: candidate
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          version="$(python3 scripts/release_version.py)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,12 +97,13 @@ jobs:
           gradle -p native :agent:dependencies --configuration runtimeClasspath --dependency-verification strict --build-cache --console=plain | tee ci-artifact/agent-dependencies.txt
 
       - name: Package tested distribution
+        env:
+          RELEASE_VERSION: ${{ steps.candidate.outputs.version }}
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^releaseVersion=//p' native/gradle.properties)"
           mkdir -p dist
-          cp "native/build/libs/LootProxyNative-$version.jar" dist/
-          cp "native/agent/build/libs/LootProxyAccess-$version.jar" dist/
+          cp "native/build/libs/LootProxyNative-$RELEASE_VERSION.jar" dist/
+          cp "native/agent/build/libs/LootProxyAccess-$RELEASE_VERSION.jar" dist/
           cp upstream/aci/fabric/build/libs/AdvancedCoreInfo-fabric-26.3-1.7.0.jar dist/
           cp upstream/ali/fabric/build/libs/AdvancedLootInfo-fabric-26.3-2.7.0.jar dist/
 

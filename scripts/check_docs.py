@@ -37,10 +37,13 @@ def anchors(path):
     return result
 
 
-def inspect_docs(root):
+def inspect_docs(root, paths=None):
     root = root.resolve()
     errors, urls = [], set()
-    files = [root / "README.md", root / "CHANGELOG.md", *sorted((root / "docs").rglob("*.md"))]
+    if paths is None:
+        files = [root / "README.md", root / "CHANGELOG.md", *sorted((root / "docs").rglob("*.md"))]
+    else:
+        files = [root / path for path in paths]
     for path in files:
         for number, line in markdown_lines(path):
             line = re.sub(r"(`+).*?\1", "", line)

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ci_policy import DOCS, GAME_JOBS, UNIT_TESTS, classify, determine, gate_failures, validate_docs
+from ci_policy import GAME_JOBS, UNIT_TESTS, classify, determine, gate_failures, validate_docs
 
 
 def entry(path, status="M", mode="100644"):
@@ -73,6 +73,26 @@ class GateTests(unittest.TestCase):
                 validate_docs(root, ["README.md"])
             with self.assertRaises(RuntimeError):
                 validate_docs(root, ["AGENTS.md"])
+
+    def test_docs_links_resolve_headings_in_the_same_and_adjacent_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "CHANGELOG.md").write_text("## Выпуск\n## Выпуск\n", encoding="utf-8")
+            doc = root / "README.md"
+            doc.write_text("# Project\n[self](#project) [news](CHANGELOG.md#выпуск-1)\n"
+                           "`[ignored](missing.md)`\n~~~md\n[ignored](missing.md)\n~~~\n",
+                           encoding="utf-8")
+            validate_docs(root, ["README.md"])
+
+    def test_docs_rejects_missing_heading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "CHANGELOG.md").write_text("## News\n", encoding="utf-8")
+            for destination in ("#missing", "CHANGELOG.md#missing"):
+                with self.subTest(destination=destination):
+                    (root / "README.md").write_text(f"# Project\n[missing]({destination})\n", encoding="utf-8")
+                    with self.assertRaisesRegex(RuntimeError, f"missing heading {destination}"):
+                        validate_docs(root, ["README.md"])
 
 
 class StatisticalPolicyTests(unittest.TestCase):

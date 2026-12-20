@@ -70,7 +70,7 @@ jobs:
           MODE: ${{ inputs.publication_mode }}
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^releaseVersion=//p' native/gradle.properties)"
+          version="$(python3 scripts/release_version.py)"
           python3 scripts/release_candidate.py --version "$version" --candidate "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --mode "$MODE"
 
       - name: Require approved runner and reviewed controlled references
@@ -222,5 +222,5 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
           python3 scripts/ci_artifact.py verify --candidate-sha "$CANDIDATE_SHA"
-          version="$(sed -n 's/^releaseVersion=//p' native/gradle.properties)"
+          version="$(python3 scripts/release_version.py)"
           python3 scripts/release_candidate.py --version "$version" --candidate "$CANDIDATE_SHA" --repo "$GITHUB_REPOSITORY" --certificate-dir certification-evidence --mode "$MODE" --publish

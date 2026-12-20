@@ -83,6 +83,9 @@ def select_ubuntu_update_sources(source_text: str, codename: str, architecture: 
         architecture_written = False
         types_position: int | None = None
         for line in lines:
+            if line.lstrip().startswith("#"):
+                rewritten.append(line)
+                continue
             if line and not line[0].isspace():
                 replacing_field = False
                 key, separator, value = line.partition(":")
@@ -93,6 +96,7 @@ def select_ubuntu_update_sources(source_text: str, codename: str, architecture: 
                 if separator and key.casefold() == "types":
                     types_position = len(rewritten)
                     rewritten.append(f"{key}: deb")
+                    replacing_field = True
                     continue
                 if separator and key.casefold() == "architectures":
                     rewritten.append(f"{key}: {architecture}")

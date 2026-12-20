@@ -19,10 +19,10 @@ class DocumentationTests(unittest.TestCase):
 
     def test_headings_badges_and_inline_code(self):
         self.guide.write_text(
-            "# A `code` example!\n# Topic\n## Topic\n[one](#a-code-example) [two](#topic-1)\n"
+            "# A `code` example!\n# Раздел\n## Раздел\n[one](#a-code-example) [two](#раздел-1)\n"
             "[home](../README.md#project) [news](../CHANGELOG.md#unreleased)\n"
             "[![badge](https://img.example/b.svg)](https://server.example/release)\n"
-            "`[ignored](missing)`\n~~~sh\n[ignored](missing)\n~~~\n")
+            "`[ignored](missing)`\n~~~sh\n[ignored](missing)\n~~~\n", encoding="utf-8")
         errors, urls = inspect_docs(self.root)
         self.assertEqual(errors, [])
         self.assertEqual(urls, {"https://img.example/b.svg", "https://server.example/release"})

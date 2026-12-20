@@ -57,6 +57,7 @@ public final class EnchantmentTooltipCheck {
         System.setOut(out);
         var provider = VanillaRegistries.createWorldLookup();
         BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(provider).forEach(pending -> pending.apply());
+        SupplementalLootTest.checkOverrides(provider);
         var registry = tooltipRegistry(provider);
         TooltipContext.setPalette(new TooltipNodePalette("ali"));
         try {

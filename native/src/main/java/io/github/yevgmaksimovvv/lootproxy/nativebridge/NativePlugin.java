@@ -75,6 +75,9 @@ public final class NativePlugin extends JavaPlugin implements Listener {
         long requested = lastReloadNanos;
         lastReloadNanos = 0;
         transfers.resetRetries();
+        long registryRead, extracted, encoded, millis;
+        SupplementalLoot.Counts counts;
+        AliFrames.Snapshot data;
         try {
             var server = ((CraftServer) getServer()).getServer();
             var manager = PluginManager.getInstance();
@@ -86,20 +89,30 @@ public final class NativePlugin extends JavaPlugin implements Listener {
             var engine = new AliEngine();
             var provider = server.reloadableRegistries().lookup();
             var fake = engine.getFakeLootDataManager(provider);
-            var counts = SupplementalLoot.load(server.getResourceManager(), provider, fake.getLootTables(), getLogger());
+            counts = SupplementalLoot.load(server.getResourceManager(), provider, fake.getLootTables(), getLogger());
             long tables = provider.lookupOrThrow(Registries.LOOT_TABLE).listElements().count();
-            long registryRead = System.nanoTime();
+            registryRead = System.nanoTime();
             engine.readLootTables(server.reloadableRegistries());
             if (System.getProperty("lootproxy.ali.access.failed") != null) {
                 throw new IllegalAccessException("Access transformation failed: " + System.getProperty("lootproxy.ali.access.failed"));
             }
 
-            long extracted = System.nanoTime();
-            var data = AliFrames.encode(engine.getChunks(), server.overworld().registryAccess());
-            long encoded = System.nanoTime();
+            extracted = System.nanoTime();
+            data = AliFrames.encode(engine.getChunks(), server.overworld().registryAccess());
+            encoded = System.nanoTime();
             snapshot = data.frames();
-            long millis = (System.nanoTime() - start) / 1_000_000;
+            millis = (System.nanoTime() - start) / 1_000_000;
             status.published(millis, data.compressedBytes(), tables, counts);
+        } catch (Exception | LinkageError e) {
+            transfers.clearTransfers();
+            snapshot = List.of();
+            status.failed((System.nanoTime() - start) / 1_000_000, e);
+            getLogger().log(Level.SEVERE, "Native ALI snapshot unavailable " + status.describe(transfers), e);
+            return;
+        }
+
+        // Diagnostics cannot invalidate a published snapshot or interrupt queued transfers.
+        try {
             if (Boolean.getBoolean("lootproxy.benchmark")) {
                 long published = System.nanoTime();
                 getLogger().info("PERF REBUILD eventWaitUs=" + (requested == 0 ? -1 : (start - requested) / 1000)
@@ -113,11 +126,8 @@ public final class NativePlugin extends JavaPlugin implements Listener {
             var level = counts.skipped() == 0 ? Level.INFO : Level.WARNING;
             getLogger().log(level, "Native ALI snapshot ready: " + data.compressedBytes() + " compressed bytes, "
                     + (snapshot.size() - 2) + " chunks, " + millis + " ms " + status.describe(transfers));
-        } catch (Exception | LinkageError e) {
-            transfers.clearTransfers();
-            snapshot = List.of();
-            status.failed((System.nanoTime() - start) / 1_000_000, e);
-            getLogger().log(Level.SEVERE, "Native ALI snapshot unavailable " + status.describe(transfers), e);
+        } catch (RuntimeException | LinkageError e) {
+            getServer().getLogger().log(Level.WARNING, "LootProxyNative snapshot published but diagnostics failed", e);
         }
     }
 

@@ -37,7 +37,7 @@ class HostedReplayWorkflowTests(unittest.TestCase):
         self.commands = self.root / "bin"
         self.commands.mkdir()
         self.env = {**os.environ, "CANDIDATE_SHA": self.candidate, "SCENARIO": "paired",
-                    "CERTIFY": "false", "REFERENCE": "false", "GITHUB_STEP_SUMMARY": "",
+                    "GITHUB_STEP_SUMMARY": "",
                     "REAL_PYTHON": sys.executable, "PATH": f"{self.commands}{os.pathsep}{os.environ['PATH']}"}
         self.executable("python3", 'exec "$REAL_PYTHON" "$@"\n')
 
@@ -52,6 +52,23 @@ class HostedReplayWorkflowTests(unittest.TestCase):
 
     def evaluate(self):
         return self.shell(run_block("Evaluate operational and statistical evidence"))
+
+    def test_all_hosted_scenarios_are_required_and_preserve_diagnostics(self):
+        benchmark, aggregate = WORKFLOW.split("\n  aggregate:\n", 1)
+        self.assertIn('        scenario: ["paired", "1", "2", "5", "10"]', benchmark)
+        self.assertIn("      fail-fast: false", benchmark)
+        self.assertNotRegex(benchmark, r"(?m)^    if:")
+        self.assertNotIn("continue-on-error:", WORKFLOW)
+        upload = benchmark.split("      - name: Upload performance evidence\n", 1)[1]
+        self.assertIn("        if: ${{ always() }}", upload)
+        for evidence in ("harness-exit-code.txt", "*-ticks.tsv", "*-rss.tsv", "return-code.txt",
+                         "build-manifest.json",
+                         "runtime-manifest.json", "lootproxy-diagnostics/runner.txt"):
+            self.assertIn(evidence, upload)
+        self.assertIn("    needs: benchmark", aggregate)
+        self.assertIn("    if: ${{ !cancelled() }}", aggregate)
+        self.assertIn("MATRIX_STATUS: ${{ needs.benchmark.result }}", aggregate)
+        self.assertIn('--matrix-status "$MATRIX_STATUS"', aggregate)
 
     def test_completed_hosted_paired_replays_without_issuing_certificate(self):
         for status in ("pass", "noisy", "regression", "uncalibrated"):

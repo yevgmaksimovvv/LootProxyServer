@@ -1,6 +1,30 @@
 # Installation
 
-Use the [rc.2 download and instructions](#install-v020-rc2) or follow the [rc.3 instructions](#install-v020-rc3) if you have the matching kit.
+## Install v0.2.0
+
+1. Open [GitHub Releases](https://github.com/yevgmaksimovvv/LootProxyServer/releases) and select **v0.2.0**. If the tag is absent, use the [rc.3](#install-v020-rc3) or [rc.2](#install-v020-rc2) instructions for that exact kit. Save all seven assets together in an empty folder.
+
+   | File | Destination |
+   | --- | --- |
+   | `LootProxyNative-0.2.0.jar` | Paper `plugins/` |
+   | `LootProxyAccess-0.2.0.jar` | Server `lib/` |
+   | `AdvancedLootInfo-fabric-26.3-2.7.0.jar` | Fabric `mods/` |
+   | `AdvancedCoreInfo-fabric-26.3-1.7.0.jar` | Fabric `mods/` |
+   | `SHA256SUMS`, `release-manifest.json`, `Architectury-MIT.txt` | Keep with the download |
+
+2. Run `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS in that folder. Stop if any of the six checks fails. A same-name Fabric JAR from another build can be incompatible.
+3. Stop Paper and close Minecraft. Save the startup command, server files, configs, worlds, datapacks and client profile. Remove the old plugin, agent, agent argument and legacy companion. Copy the four verified JARs to the destinations above. Use Paper 26.3 build 272 and Java 25. Keep your memory flags and replace `paper.jar` with the actual filename.
+
+   ```sh
+   java -javaagent:lib/LootProxyAccess-0.2.0.jar -jar paper.jar nogui
+   ```
+
+4. Use a clean Minecraft 26.3 profile with the [listed Fabric dependencies](../README.md#compatibility). [Check both client JARs](distribution.md) before launching. Wait for `Native ALI snapshot ready`, run `/lootproxy status` and check for a complete snapshot. Join and verify a known server datapack override in JEI. See [status and recovery](operators.md) for missing entries.
+5. Schedule [datapack reloads](#datapack-maintenance) during maintenance with players offline. The entire server can pause. Reconnect after a successful reload to refresh JEI.
+
+### Roll back v0.2.0
+
+Stop Paper and close Minecraft. Remove both 0.2.0 server JARs and the agent argument together. Restore the saved startup command, plugin set, configuration and matching client profile. Restore the saved world if reverting world or datapack changes. For a return to [rc.3](#install-v020-rc3), restore its Access argument and verify all four JARs against its own checksums. Restart Paper, confirm the previous snapshot and check the restored loot in JEI. For v0.1.0, restore its legacy companion instead.
 
 ## Install v0.2.0-rc.3
 
@@ -42,7 +66,7 @@ Use a complete rc.3 kit from one build. The [rc.2 prerelease](https://github.com
 
 ## Install v0.2.0-rc.2
 
-Use the [rc.2 prerelease](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.2.0-rc.2) for the ALI bridge. As of 2026-12-19, GitHub Latest points to the incompatible [v0.1.0 release](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.1.0). Paper 26.3 is the supported target. The published rc.2 kit was smoke-tested on Paper 26.3 build 272 with Java 25. See the [build for the release tag](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/47719666424) and the [pinned runtime inputs](../scripts/runtime-dependencies.json).
+Use the [rc.2 prerelease](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.2.0-rc.2) for the ALI bridge. Paper 26.3 is the supported target. The published rc.2 kit was smoke-tested on Paper 26.3 build 272 with Java 25. See the [build for the release tag](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/47719666424) and the [pinned runtime inputs](../scripts/runtime-dependencies.json).
 
 ### Verify the download
 

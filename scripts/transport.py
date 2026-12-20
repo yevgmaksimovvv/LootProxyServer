@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import time
 
+from benchmark_fixture import EXTRA_TABLES, expand_fixture
 from benchmark_wave import stop_groups
 from client_runtime import BENCHMARK_USERNAME, benchmark_command, load_benchmark_runtime, prepare_client
 from integration_fixture import prepare_fixture, signal_file
@@ -106,7 +107,6 @@ def evaluate(phase, paper, fabric):
 
 
 def main():
-    import performance
     OUT.mkdir(exist_ok=True, parents=True)
     project = ROOT / "integration/client"
     fixture = prepare_fixture(ROOT, ROOT / "integration/server/run", project / "run")
@@ -161,13 +161,11 @@ def main():
         zombie = fixture.pack / "data/minecraft/loot_table/entities/zombie.json"
         for profile in ("ordinary", "expanded"):
             if profile == "expanded":
-                # Use exactly the 1,536 deterministic performance tables in this disposable process.
-                performance.fixture = fixture
-                performance.extra_fixture()
+                expand_fixture(fixture.pack)
                 offset = paper.stat().st_size
                 signal_file(command_path, "reload")
                 wait(paper, " SNAPSHOT ", offset)
-                require(registry_size() == ordinary_tables + 1536, "Expanded fixture did not load")
+                require(registry_size() == ordinary_tables + EXTRA_TABLES, "Expanded fixture did not load")
             for mode in ("initial", "overlap", "gap", "channel", "disconnect", "reconnect"):
                 phase = f"transport-{profile}-{mode}"
                 token = f"TRANSPORT {phase} "

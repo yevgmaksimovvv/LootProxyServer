@@ -7,6 +7,7 @@ import shutil
 import time
 
 from ci_runtime import MANIFEST, resolve_mod, verify
+from release_version import release_version
 
 MARKER = ".lootproxy-ci-owned"
 
@@ -51,8 +52,7 @@ def prepare_fixture(root, server, client, *, jrei=True, bridge=True):
         manifest = verify(root, candidate)
     else:
         manifest = None
-    version = next(line.split("=", 1)[1] for line in (root / "native/gradle.properties").read_text().splitlines()
-                   if line.startswith("releaseVersion="))
+    version = release_version(root)
     agent = root / f"native/agent/build/libs/LootProxyAccess-{version}.jar"
     fixture_jar = root / "native/build/smoke-fixture/LootProxySmokeFixture.jar"
     if not fixture_jar.is_file():

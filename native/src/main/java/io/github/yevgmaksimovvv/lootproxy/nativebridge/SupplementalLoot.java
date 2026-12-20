@@ -50,15 +50,17 @@ final class SupplementalLoot {
         var ops = provider.createSerializationContext(JsonOps.INSTANCE);
         for (Identifier file : files) {
             var replacement = active.get(file);
+            LootTable table;
             try (var reader = replacement == null ? bundled(ROOT + file.getPath()) : replacement.openAsReader()) {
-                var table = LootTable.DIRECT_CODEC.parse(ops, JsonParser.parseReader(reader)).getOrThrow(JsonParseException::new);
-                target.put(converter.fileToId(file), table);
+                table = LootTable.DIRECT_CODEC.parse(ops, JsonParser.parseReader(reader)).getOrThrow(JsonParseException::new);
             } catch (IOException | JsonParseException e) {
                 if (replacement == null) throw new IOException("Invalid packaged supplement " + file, e);
                 // A broken override still masks its default. Other valid resources remain usable.
                 skipped++;
-                logger.log(Level.WARNING, "Cannot parse fake loot " + file, e);
+                logger.log(Level.WARNING, "Cannot load fake loot " + file, e);
+                continue;
             }
+            target.put(converter.fileToId(file), table);
         }
         return new Counts(target.size(), skipped, overrides);
     }

@@ -1,6 +1,6 @@
 # Controlled performance calibration
 
-The [controlled budget](performance-certification-budget.json) applies only to a non-publishing dry run on the [private v3 route](controlled-runner.md#verified-probe-and-current-status). An organization workflow needs its own references. See [#54](https://github.com/yevgmaksimovvv/LootProxyServer/issues/54) for the review and archive locations. Raw measurements are restricted to the owner.
+The [controlled budget](performance-certification-budget.json) applies to the [private v3 guest profile](controlled-runner.md#historical-admission-checks). See [#54](https://github.com/yevgmaksimovvv/LootProxyServer/issues/54) for the review and archive locations. Raw measurements are restricted to the owner.
 
 ## Reference set of 19 December 2026
 
@@ -49,7 +49,7 @@ Rebuild independently from the authenticated archives and review the resulting l
 
 ### Prepare and replay the private dry run
 
-1. After budget approval and inclusion in the reviewed public candidate, dispatch [controlled certification](../.github/workflows/performance-certification.yml) on current protected public main with `candidate_sha`, `private_preflight=true`, `publish=false` and the independently approved `private_budget_sha256`. Use attempt 1. Require preflight, build, runtime, all three integration scenarios, all five operational performance jobs, the aggregate and `private-handoff` to succeed. Organization certification and release must be skipped.
+1. After budget approval and inclusion in the reviewed public candidate, dispatch [controlled certification](../.github/workflows/performance-certification.yml) on current protected public main with `candidate_sha`, `private_preflight=true`, `publish=false` and the independently approved `private_budget_sha256`. Use attempt 1. Require preflight, build, runtime, all three integration scenarios, all five operational performance jobs, the aggregate and `private-handoff` to succeed. Require skipped conclusions for both `certification` and `release`.
 2. Check the exact attempt and verify the handoff receipt and public build and runtime manifests outside the guest. Stage the unchanged handoff receipt, approved budget, clean checkout and verified inputs in a fresh guest. Pin the approved public run and attempt, the controller and reference controller SHAs, budget, build, public runtime, guest runtime and handoff digests in the operator-controlled guest environment. The hosted x64 and guest ARM64 runtime manifests have separate digests.
 3. Dispatch the reviewed private `dry-run.yml` on controller main with `candidate_sha`, `build_run_id`, `build_run_attempt=1`, `approved_host_cpu` and `publish=false`. Match the queued job and JIT registration to `lps-cert-dry-run`. The controller rechecks protected public main, the public attempt's job inventory and handoff digest before live preflight. It runs paired measurements and requires operational PASS and calibrated statistical PASS.
 4. Retrieve the exact 19 paired inputs and `dry-run.json` privately. Take the expected `dry_run_sha256` from the trusted job output. Use the same clean public checkout, committed budget, verified build artifacts and guest runtime manifest. Set the variables from the checked handoff, dispatch and job records.
@@ -67,49 +67,7 @@ python3.11 scripts/performance_private.py verify \
   --dry-run-sha256 "$REVIEWED_DRY_RUN_SHA256"
 ```
 
-Verify the printed digest and confirm no release or tag was created. Keep event payloads, private logs, raw measurements and operator credentials private. A private dry-run receipt records replay of one paired workload. Publication requires a fresh certificate from the separately authorized organization route.
-
-## Organization workflow calibration
-
-The following procedure applies to the inactive [organization route](controlled-runner.md#organization-workflow-prerequisites).
-
-## Select the controls before measuring the candidate
-
-1. Confirm the trusted workflow restriction outside the repository and review the identity probe against the approved inventory. Use a fresh, isolated Linux worker without shared caches for each run. Record the approved runner name and versioned image independently of the downloads.
-2. Select at least two known-good, reviewed commits on protected `main`. Record the selection rationale and any excluded runs before inspecting the candidate result. Require different full commit SHAs and different workflow run IDs. [GitHub retains the run ID on a retry](https://docs.github.com/en/actions/reference/workflows-and-actions/variables). Record the attempt as well. A retry of one reference cannot provide the second reference.
-3. For each commit, dispatch `performance-reference.yml` at that reviewed main SHA. This route runs only the paired workload, without a historical budget, certificate or publication. Require a successful operational result and an uncalibrated statistical result. Inspect the complete job, build manifest, machine inventory, cleanup, tail latency, failed attempts and any reload flags before admitting the evidence. Keep the candidate under judgment out of the reference set.
-
-The collector verifies the build manifest, workflow identity, runner and image, then [replays](../scripts/performance_replay.py) all six trials. The job runs the following commands after producing the paired measurements.
-
-```sh
-python3 scripts/performance_evaluator.py --results performance-results --candidate-sha "$GITHUB_SHA"
-python3 scripts/performance_reference.py collect --candidate "$GITHUB_SHA" \
-  --approved-runner "$APPROVED_RUNNER" --approved-image "$APPROVED_IMAGE"
-```
-
-Archive the `controlled-reference` artifact for each reviewed run and preserve the separate build manifest. Check that the manifest digest equals `build_manifest_sha256` in the reference. Copy each `reference_sha256` from the trusted job output into the review record alongside the full SHA and run-attempt link. A checksum supplied by the download itself cannot establish provenance. Keep the raw archives and trusted records available after Actions retention expires.
-
-## Replay the downloads offline
-
-Extract each `controlled-reference` into its own empty directory. Each directory must contain exactly the [19 paired inputs](measurement-windows.md#paired-certification-evidence) plus `reference.json`. The latter records a versioned identity, source job link, build and input digests, six reload maxima and the control and enabled series. The script replays every archive, compares it with its reviewed digest and stored values, rejects duplicate raw inventories, and sorts the results by run ID.
-
-Use the reviewed checkout. Set the two digest variables from the independent review record and supply the intended candidate SHA. Write the draft outside the repository.
-
-```sh
-set -eu
-review_dir="$(mktemp -d)"
-python3.11 scripts/performance_reference.py build \
-  --approved-runner "$APPROVED_RUNNER" --approved-image "$APPROVED_IMAGE" \
-  --candidate "$CANDIDATE_SHA" \
-  --reference "$FIRST_DIR" "$FIRST_REVIEWED_SHA256" \
-  --reference "$SECOND_DIR" "$SECOND_REVIEWED_SHA256" \
-  > "$review_dir/budget.json" 2> "$review_dir/limits.log"
-python3.11 scripts/performance_certification.py preflight \
-  --approved-runner "$APPROVED_RUNNER" --approved-image "$APPROVED_IMAGE" \
-  --candidate "$CANDIDATE_SHA" --budget "$review_dir/budget.json"
-```
-
-Repeat `--reference` for any additional reviewed runs. Independently rebuild the draft from the same raw archives, compare its bytes and recomputed limits, and review the run links and checksums. Only an explicit reviewed change to the controlled budget can admit the profile. Preflight validates that profile and excludes reference candidates. It cannot authenticate the original job or measure the current hardware. The candidate must still match during evaluation and certification. Supply `--approved-image` on local verification or set `LOOTPROXY_CERTIFICATION_IMAGE` independently.
+Verify the printed digest and confirm no release or tag was created. Keep event payloads, private logs, raw measurements and operator credentials private. A private dry-run receipt records one paired workload. [Release verification](distribution.md#verify-and-publish-a-candidate) checks both live runs and replays the evidence before the owner can publish.
 
 ## Reproduce the decision
 

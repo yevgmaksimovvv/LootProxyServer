@@ -9,19 +9,11 @@ import re
 import sys
 from typing import Any
 
+from release_version import release_version
+
 PINNED_UPSTREAM_REVISION = json.loads(
     pathlib.Path(__file__).with_name("runtime-dependencies.json").read_text(encoding="utf-8")
 )["build"]["upstream_revision"]
-
-
-def release_version(root: pathlib.Path) -> str:
-    properties = root / "native" / "gradle.properties"
-    for line in properties.read_text(encoding="utf-8").splitlines():
-        if line.startswith("releaseVersion="):
-            version = line.partition("=")[2].strip()
-            if version:
-                return version
-    raise RuntimeError(f"releaseVersion is missing from {properties}")
 
 
 def expected_artifacts(root: pathlib.Path) -> tuple[str, ...]:

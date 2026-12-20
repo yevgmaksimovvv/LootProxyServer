@@ -22,12 +22,12 @@ state=partial generation=4 buildMs=152 bytes=58635 registryTables=1447 supplemen
 | State | What to do |
 | --- | --- |
 | `complete` | The bridge published a snapshot without known resource skips. Check upstream warnings if expected entries are missing. |
-| `partial` | The snapshot is available. Locate `Cannot parse fake loot` in the server log for the offending ID. Correct or remove the override, run `/minecraft:reload`, confirm the next generation and reconnect clients. |
+| `partial` | The snapshot is available. Locate `Cannot load fake loot` in the server log for the offending ID. Correct or remove the override, run `/minecraft:reload`, confirm the next generation and reconnect clients. |
 | `unavailable` | Generation zero means the first build is pending. After a failed rebuild, the bridge clears the snapshot and all pending streams. Inspect `Native ALI snapshot unavailable` and the exception in the server log. Correct the cause and reload. For a linkage or access error, install a matching plugin and agent for the supported Paper version and fully restart the JVM. |
 
 Each rebuild increments `generation`, including failures. `lastSuccess` is the UTC time of the latest publication, including a partial publication. `failure` identifies the current failure category. See the private server log for details. If startup disables the plugin, diagnose that error from the log before using the command.
 
-`registryTables` counts gameplay loot table IDs. The bridge loads 17 informational supplements from the pinned ALI build. A higher-priority datapack file such as `data/minecraft/fake_loot/entities/wither.json` replaces its matching default for ALI only. A malformed override masks that default until corrected. `supplements` counts valid resources, including new IDs. `overrides` counts replaced defaults, including malformed replacements. `knownSkips` counts rejected datapack resources.
+`registryTables` counts gameplay loot table IDs. The bridge loads 17 informational supplements from the pinned ALI build. A higher-priority datapack file such as `data/minecraft/fake_loot/entities/wither.json` replaces its matching default for ALI only. If opening, parsing or closing an override fails, the bridge skips it and keeps its default masked. `supplements` counts valid resources, including new IDs. `overrides` counts replaced defaults, including rejected replacements. `knownSkips` counts rejected datapack resources.
 
 ALI filters pages and may skip nodes internally. Its public server interface provides no exact final page or internal skip count. Both fields report `unknown`. Review the corresponding generation's `[ali]` messages for `Processing`, `Failed to parse`, `Failed to write data`, `Failed to encode` and `node(s) were encoded successfully`. A successful publication alone cannot establish that a specific JEI entry exists.
 

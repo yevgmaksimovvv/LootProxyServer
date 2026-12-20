@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import pathlib
+import subprocess
+import sys
 import tempfile
 import unittest
 
 from ci_artifact import (
     PINNED_UPSTREAM_REVISION,
     create_manifest,
+    release_version,
     verify_manifest,
 )
 
@@ -75,6 +78,40 @@ class BuildArtifactManifestTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "Missing or invalid downloaded artifact"):
             verify_manifest(self.root, candidate_sha)
+
+    def test_verification_rejects_jars_for_a_different_release_version(self) -> None:
+        candidate_sha = "f" * 40
+        create_manifest(self.root, candidate_sha, PINNED_UPSTREAM_REVISION)
+        (self.root / "native/gradle.properties").write_text("releaseVersion=0.2.0\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(RuntimeError, r"file set mismatch.*LootProxyNative-0\.2\.0-rc\.2\.jar"):
+            verify_manifest(self.root, candidate_sha)
+
+    def test_release_version_cli_prints_stable_and_rc_versions(self) -> None:
+        command = [sys.executable, str(pathlib.Path(__file__).with_name("release_version.py")),
+                   "--root", str(self.root)]
+        for version in ("0.2.0", "0.2.0-rc.3"):
+            with self.subTest(version=version):
+                (self.root / "native/gradle.properties").write_text(f"releaseVersion={version}\n", encoding="utf-8")
+                result = subprocess.run(command, text=True, capture_output=True, check=True)
+                self.assertEqual(result.stdout, f"{version}\n")
+                self.assertEqual(result.stderr, "")
+
+    def test_release_version_rejects_invalid_or_ambiguous_properties(self) -> None:
+        for content in (
+            "",
+            "releaseVersion=\n",
+            "releaseVersion=0.2.0\nreleaseVersion=0.2.0\n",
+            "releaseVersion=0.2.0\n releaseVersion:1.2.3\n",
+            "releaseVersion=v0.2.0\n",
+            "releaseVersion=0.2.0-rc\n",
+            "releaseVersion= 0.2.0\n",
+            "releaseVersion=0.2.0 \n",
+        ):
+            with self.subTest(content=content):
+                (self.root / "native/gradle.properties").write_text(content, encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "releaseVersion"):
+                    release_version(self.root)
 
     def test_verification_rejects_non_object_manifest(self) -> None:
         manifest_path = self.root / "ci-artifact" / "manifest.json"

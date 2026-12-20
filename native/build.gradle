@@ -31,7 +31,11 @@ tasks.named('processResources') {
     inputs.property('version', project.version)
     filesMatching('plugin.yml') { expand(version: project.version) }
 }
-tasks.named('test') { useJUnitPlatform() }
+tasks.named('test') {
+    useJUnitPlatform()
+    workingDir = layout.buildDirectory.dir('test-game').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
 // Keep the Fabric build untouched. Only the server consumes the adapted ALI class and rules.
 def handler = 'com/yanny/ali/plugin/server/DataComponentTooltipUtils'
 def serverClasses = layout.buildDirectory.dir('paper-ali/classes')
@@ -118,6 +122,19 @@ def enchantmentCheck = tasks.register('checkEnchantmentTooltip', JavaExec) {
     }
 }
 tasks.named('check') { dependsOn enchantmentCheck }
+
+['Preloaded', 'Transformer'].each { scenario ->
+    def failureCheck = tasks.register("checkAgent${scenario}", JavaExec) {
+        group = 'verification'
+        dependsOn ':agent:shadowJar', 'testClasses'
+        classpath = files(sourceSets.test.output.classesDirs, configurations.testRuntimeClasspath)
+        mainClass = 'io.github.yevgmaksimovvv.lootproxy.nativebridge.AgentFailureCheck'
+        doFirst {
+            args scenario, project(':agent').tasks.named('shadowJar').get().archiveFile.get().asFile
+        }
+    }
+    tasks.named('check') { dependsOn failureCheck }
+}
 
 apply from: 'quality.gradle'
 

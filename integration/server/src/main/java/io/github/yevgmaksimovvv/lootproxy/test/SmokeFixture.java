@@ -13,6 +13,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiPredicate;
 
 /** Test-only controller, running on the isolated server's tick thread. */
@@ -58,6 +59,7 @@ public final class SmokeFixture extends JavaPlugin {
                 case "reload" -> reloadResources();
                 case "remember-frames", "changed-frames", "compare-frames" -> checkFrames(command);
                 case "fail" -> failRebuild();
+                case "fail-ready-log" -> failReadyLog();
                 case "recover" -> {
                     System.clearProperty(FAILED);
                     reloadResources();
@@ -100,6 +102,45 @@ public final class SmokeFixture extends JavaPlugin {
             result = same ? "identical" : "different";
         }
         getLogger().info("SMOKE FIXTURE: " + result + " frames count=" + frames.size() + " sha256=" + actual);
+    }
+
+    private void failReadyLog() throws ReflectiveOperationException {
+        var plugin = getServer().getPluginManager().getPlugin("LootProxyNative");
+        if (plugin == null) throw new IllegalStateException("Missing bridge");
+        var status = field(plugin, "status").get(plugin);
+        var generation = field(status, "generation");
+        long before = generation.getLong(status);
+        var snapshot = field(plugin, "snapshot");
+        var frames = (List<?>) snapshot.get(plugin);
+        var transfers = field(plugin, "transfers").get(plugin);
+        var player = UUID.randomUUID();
+        method(transfers, "request", UUID.class, List.class, long.class)
+                .invoke(transfers, player, frames, System.nanoTime());
+        var queue = (java.util.Map<?, ?>) field(transfers, "transfers").get(transfers);
+        var pending = queue.get(player);
+        if (pending == null) throw new IllegalStateException("Expected a pending transfer");
+
+        var logger = plugin.getLogger();
+        var original = logger.getFilter();
+        var thrown = new AtomicBoolean();
+        try {
+            logger.setFilter(record -> {
+                if (record.getMessage().startsWith("Native ALI snapshot ready:") && thrown.compareAndSet(false, true)) {
+                    throw new IllegalStateException("Controlled ready log failure");
+                }
+                return original == null || original.isLoggable(record);
+            });
+            method(plugin, "rebuild").invoke(plugin);
+        } finally {
+            logger.setFilter(original);
+        }
+        var published = (List<?>) snapshot.get(plugin);
+        if (!thrown.get() || generation.getLong(status) != before + 1 || published == frames
+                || published.isEmpty() || queue.get(player) != pending) {
+            throw new IllegalStateException("Ready log failure: injected=" + thrown + " before=" + before
+                    + " after=" + generation.getLong(status) + " frames=" + published.size() + " pending=" + queue.size());
+        }
+        getLogger().info("SMOKE FIXTURE: ready log failure preserved snapshot, generation and transfer");
     }
 
     private void failRebuild() throws ReflectiveOperationException {

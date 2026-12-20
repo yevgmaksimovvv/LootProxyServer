@@ -1,6 +1,6 @@
 # Controlled runner admission
 
-The public repository belongs to a personal account. GitHub provides [restricted runner groups](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) for organizations and enterprises. The owner approved a separate private controller and disposable VM for [#43](https://github.com/yevgmaksimovvv/LootProxyServer/issues/43). The private route supports reference collection and a dry run. The separate organization route is inactive and is the only publication path.
+The personal repository uses a separate private controller and disposable VM for reference collection and candidate measurements. See [#43](https://github.com/yevgmaksimovvv/LootProxyServer/issues/43) for the isolation decision. The owner verifies release evidence and publishes from a local checkout.
 
 ## Verified private route
 
@@ -11,7 +11,7 @@ The public repository has no access to the private runner. Public pushes, pull r
 3. Recreate the approved guest for each job. Verify the service account, full sudo policy, capabilities, mount namespace and network isolation as administrator. Use an empty runner workspace and no shared caches, host directories, forwarded SSH agent or operator credentials. Permit only the approved system Rosetta mount on the mixed-architecture image. Stage verified inputs outside the runner workspace. Allow the HTTPS required by the workflow and block guest access to the host and LAN.
 4. Match the job and receipt to the reviewed public and controller SHAs, run and attempt, assigned runner, approved image and toolchain. Verify completion and automatic removal from the runner list. Preserve the checked receipts privately and destroy the guest after evidence retrieval.
 
-### Verified probe and current status
+### Historical admission checks
 
 The [first isolation check](https://github.com/yevgmaksimovvv/LootProxyServer/blob/a08d05e78fb25120155a8a6bd465f815316615d8/docs/controlled-runner.md#observed-on-2026-12-19) used the original ARM64 image. It verified the private route only. Require a new admission review for changes to workflows or guest configuration, and probe the image before measurements.
 
@@ -19,15 +19,4 @@ On 2026-12-19, the v3 routing probe (run `50515368657`, attempt 1, job `15586854
 
 Two subsequent [reference runs](calibration.md#reference-set-of-19-december-2026) established the budget for this guest profile. Require a separate public handoff and a fresh private dry run for each candidate.
 
-## Organization workflow prerequisites
-
-The workflows in this public checkout use an organization group. That route is inactive. It would require separate authorization and the following controls.
-
-Use a dedicated organization-managed group and label named `lootproxy-performance`. Approval of the organization, plan, repository ownership, access controls, machine and cost must precede provisioning. Confirm the plan supports restricting **both** the allowed repository and selected workflows. Verify those controls on the intended account before planning a transfer. See the [GitHub Enterprise Cloud group policy](https://docs.github.com/en/enterprise-cloud@latest/actions/how-tos/manage-runners/self-hosted-runners/manage-access) and [self-hosted runner security guidance](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). Keep the route disabled if either restriction is unavailable.
-
-1. Restrict the group to repository ID `1482597314` under its approved owner. Require review and protection of `main`, including workflow changes. Initially allow only `<owner>/LootProxyServer/.github/workflows/runner-probe.yml@refs/heads/main`. GitHub must enforce this allowlist outside the repository. A label, a workflow condition or a local container alone cannot isolate untrusted jobs.
-2. Dedicate one ephemeral Linux worker to the group. Recreate it from an immutable versioned image for every job, with a fresh empty workspace, no production access, no inherited credentials or shared caches. Prepare Temurin 25, Gradle 9.7.1 and the [Ubuntu graphics stack](../README.md#isolated-game-integration-on-ubuntu) in the image. Keep the machine profile stable across comparisons. Set the image's `ImageVersion` and independently record the expected name and version in repository variables `LOOTPROXY_CERTIFICATION_RUNNER` and `LOOTPROXY_CERTIFICATION_IMAGE`.
-3. Dispatch the [identity probe](../.github/workflows/runner-probe.yml) manually on reviewed main. It requests no token permissions, downloads no project code and writes no certificate or release. A mismatched worker stops before running toolchain probes. Review the run ID, attempt, workflow SHA, machine name, image, CPU model and count, architecture, memory, Java and Gradle against the approved inventory. A skipped job or a queued job does not demonstrate routing.
-4. Only after independent review, restrict access for the [paired workload](../.github/workflows/performance-run.yml) to the reviewed main workflow only when called by the protected main reference or certification dispatches described in [certification prerequisites](performance.md#controlled-certification-and-publication). Ordinary pushes and pull requests stay on hosted runners. Collect and review independent references before certification. Leave publication off.
-
-No probe is evidence of measured performance. Hardware identity and calibration are separate checks. Stop routing if the approved image, hardware, ownership or workflow restrictions change.
+Verify the approved image and hardware before routing any measurement job. A successful identity probe establishes runner identity. Calibration requires separate benchmark runs.

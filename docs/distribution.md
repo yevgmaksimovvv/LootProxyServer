@@ -78,3 +78,32 @@ resource bytes matched. Run the comparison again for each candidate.
   Upstream Fabric compile dependencies and integration pins are distinct in
   the manifest. The project locks do not cover the separate upstream build.
   Minecraft, Paper, JEI, runtime mods and test fixtures stay out of the bundle.
+
+## Verify and publish a candidate
+
+1. On the owner's machine, use a clean checkout of the exact current public `main` SHA. Require successful full CI on that SHA. Authenticate GitHub CLI as the owner with access to the private controller and permission to publish in the public repository.
+2. Follow [the public handoff and private dry run](calibration.md#prepare-and-replay-the-private-dry-run). Record the attempt-1 public and private run IDs as `PUBLIC_RUN` and `PRIVATE_RUN`. Set `SHA` to the reviewed candidate commit, `CONTROLLER_SHA` to the independently reviewed private dry-run controller commit and `BUDGET_SHA256` to the independently approved budget digest.
+3. Extract the `LootProxyServer-build` artifact ZIP from the public handoff run into the checkout root. Put the approved guest runtime manifest at `ci-runtime/manifest.json`. Set `EVIDENCE` to a separate private directory containing only the 19 paired inputs and `dry-run.json`.
+
+From the checkout root, check release intent before collecting evidence.
+
+```sh
+python3.11 scripts/release_candidate.py \
+  --repo yevgmaksimovvv/LootProxyServer --version 0.2.0 \
+  --candidate "$SHA" --mode stable
+```
+
+This preflight is read-only. With the evidence staged, run the full gate.
+
+```sh
+python3.11 scripts/release_candidate.py \
+  --repo yevgmaksimovvv/LootProxyServer --version 0.2.0 \
+  --candidate "$SHA" --mode stable \
+  --public-run "$PUBLIC_RUN" --private-run "$PRIVATE_RUN" \
+  --controller-sha "$CONTROLLER_SHA" --budget-sha256 "$BUDGET_SHA256" \
+  --evidence-dir "$EVIDENCE"
+```
+
+The full gate checks both attempt-1 records on GitHub, binds the reviewed controller and budget to the candidate build, verifies the private job log and replays the measurements. The private dry run alone neither certifies a candidate for release nor publishes it.
+
+After the full gate passes, repeat the same command with `--publish`. Stable mode creates the release and marks it Latest. Verify the resulting tag and target SHA, download all seven public assets and check all six entries in `SHA256SUMS`. Keep private run evidence out of the release. Use the [installation and rollback guide](install.md#install-v020) for the published kit.

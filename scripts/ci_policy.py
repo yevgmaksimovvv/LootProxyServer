@@ -7,7 +7,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from urllib.parse import unquote, urlsplit
+
+from check_docs import inspect_docs
 
 DOCS = frozenset({"README.md", "CHANGELOG.md"})
 UNIT_TESTS = frozenset(
@@ -16,7 +17,6 @@ UNIT_TESTS = frozenset(
 )
 GAME_JOBS = ("build", "prepare-runtime", "integration-happy-path",
              "integration-failure-recovery")
-JOBS = ("changes", "docs", *GAME_JOBS, "performance")
 
 
 def classify(raw: bytes) -> tuple[str, bool, list[str]]:
@@ -107,20 +107,9 @@ def validate_docs(root: Path, paths: list[str]) -> None:
         content = path.read_text(encoding="utf-8")
         if not content.strip() or "\0" in content:
             raise RuntimeError(f"Empty or invalid Markdown: {name}")
-        # Inline Markdown link destinations; external links are syntax-checked, not fetched.
-        for target in re.findall(r"\]\(([^)\s]+)", content):
-            parsed = urlsplit(target)
-            if parsed.scheme or parsed.netloc:
-                if parsed.scheme not in {"https", "http", "mailto"}:
-                    raise RuntimeError(f"Unsupported link scheme in {name}: {target}")
-                if parsed.scheme in {"http", "https"} and not parsed.hostname:
-                    raise RuntimeError(f"Invalid URL in {name}: {target}")
-                continue
-            if not parsed.path:
-                continue
-            resolved = (path.parent / unquote(parsed.path)).resolve()
-            if not resolved.is_relative_to(root.resolve()) or not resolved.exists():
-                raise RuntimeError(f"Invalid relative link in {name}: {target}")
+    errors, _ = inspect_docs(root)
+    if errors:
+        raise RuntimeError("\n".join(errors))
 
 
 def main() -> None:

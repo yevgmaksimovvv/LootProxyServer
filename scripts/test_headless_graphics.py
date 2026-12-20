@@ -6,6 +6,7 @@ from headless_graphics import (
     PACKAGES,
     package_cache_key,
     parse_apt_download_plan,
+    parse_deb822_fields,
     select_ubuntu_update_sources,
 )
 
@@ -43,6 +44,31 @@ Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
         self.assertEqual(selected.count("Signed-By:"), 2)
         self.assertEqual(selected.count("Architectures: amd64"), 2)
         self.assertNotIn("i386", selected)
+
+    def test_removes_types_continuation_with_or_without_existing_architectures(self):
+        source = """Types: deb
+# Keep the source comment.
+ deb-src
+URIs: https://archive.ubuntu.com/ubuntu
+Suites: resolute
+ resolute-updates
+Components: main
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+"""
+        for architectures in ("", "Architectures: amd64\n i386\n"):
+            with self.subTest(architectures=architectures):
+                selected, suites = select_ubuntu_update_sources(source + architectures, "resolute", "amd64")
+                fields = parse_deb822_fields(selected.splitlines())
+                self.assertEqual(fields, {
+                    "types": "deb",
+                    "architectures": "amd64",
+                    "uris": "https://archive.ubuntu.com/ubuntu",
+                    "suites": "resolute-updates",
+                    "components": "main",
+                    "signed-by": "/usr/share/keyrings/ubuntu-archive-keyring.gpg",
+                })
+                self.assertEqual(suites, ["resolute-updates"])
+                self.assertIn("# Keep the source comment.", selected)
 
     def test_ignores_disabled_update_sources(self):
         source = """Types: deb

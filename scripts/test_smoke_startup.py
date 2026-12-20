@@ -1,11 +1,65 @@
 """Verify independent startup orchestration, not the real game assertions."""
+import os
+import signal
 import subprocess
+import sys
+import tempfile
 import threading
 import unittest
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import smoke
+from benchmark_wave import stop_groups
+
+
+class SmokeShutdownTests(unittest.TestCase):
+    def test_jrei_control_drains_a_group_after_wrapper_exits(self):
+        warning = "Failed to encode REI display test"
+        # Wait for the child to become observable before the wrapper exits.
+        # A finite child lifetime bounds the test even if cleanup regresses.
+        child = "import time; print('ready', flush=True); time.sleep(10)"
+        wrapper = ("import subprocess, sys; "
+                   "child = subprocess.Popen([sys.executable, '-c', sys.argv[1]], stdout=subprocess.PIPE); "
+                   "assert child.stdout.readline() == b'ready\\n'")
+        process = subprocess.Popen([sys.executable, "-c", wrapper, child], start_new_session=True)
+        try:
+            self.assertEqual(process.wait(timeout=5), 0)
+            os.killpg(process.pid, 0)
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                log = root / "paper-jrei-control.log"
+                log.write_text(f"26.3-272\nEnabling JReiProxyServer v26.3.1\nDone (\n[JReiProxyServer] {warning}\n")
+                with patch.object(smoke, "root", root), \
+                     patch.object(smoke, "prepare_fixture", return_value=SimpleNamespace(server=root)), \
+                     patch.object(smoke, "launch_paper", return_value=process):
+                    smoke.jrei_warning_control(Path("paper.jar"), {warning})
+            with self.assertRaises(ProcessLookupError):
+                os.killpg(process.pid, 0)
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=5)
+
+    def test_stubborn_process_is_killed_and_primary_failure_is_preserved(self):
+        body = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(10)"
+        with subprocess.Popen([sys.executable, "-c", body], stdout=subprocess.PIPE,
+                              start_new_session=True) as process:
+            self.assertEqual(process.stdout.readline(), b"ready\n")
+            failure = RuntimeError("game assertion failed")
+            with patch.object(smoke, "stop_groups", partial(stop_groups, term_seconds=.1, kill_seconds=2)):
+                with self.assertRaises(RuntimeError) as raised:
+                    with smoke.smoke_process_groups({"stubborn": process}):
+                        raise failure
+            self.assertIs(raised.exception, failure)
+            self.assertTrue(any("escalated=['stubborn']" in note for note in failure.__notes__))
+            self.assertEqual(process.returncode, -signal.SIGKILL)
+            with self.assertRaises(ProcessLookupError):
+                os.killpg(process.pid, 0)
 
 
 class SmokeStartupTests(unittest.TestCase):

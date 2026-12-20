@@ -1,24 +1,35 @@
 package io.github.yevgmaksimovvv.lootproxy.nativebridge;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiConsumer;
 
 final class ChunkSplitter {
-    private ChunkSplitter() {}
+    private final List<byte[]> chunks;
+    private final int size;
+    private final int total;
 
-    static List<byte[]> split(List<byte[]> chunks, int size, int limit) {
+    ChunkSplitter(List<byte[]> chunks, int size, int limit) {
         if (size <= 0 || limit <= 0) throw new IllegalArgumentException("Invalid chunk limits");
 
-        long total = 0;
+        long length = 0;
         for (byte[] chunk : chunks) {
-            total += chunk.length;
-            if (total > limit) throw new IllegalArgumentException("ALI snapshot exceeds " + limit + " bytes");
+            length += chunk.length;
+            if (length > limit) throw new IllegalArgumentException("ALI snapshot exceeds " + limit + " bytes");
         }
-        if (total == 0) throw new IllegalArgumentException("ALI generated an empty snapshot");
+        if (length == 0) throw new IllegalArgumentException("ALI generated an empty snapshot");
+        this.chunks = chunks;
+        this.size = size;
+        this.total = (int) length;
+    }
 
-        int remaining = (int) total;
-        var result = new ArrayList<byte[]>((remaining - 1) / size + 1);
+    int count() { return Math.ceilDiv(total, size); }
+    int totalBytes() { return total; }
+
+    /** The consumer must encode synchronously. Full chunks share a scratch array. */
+    void forEach(BiConsumer<Integer, byte[]> encode) {
+        int remaining = total;
         byte[] frame = new byte[Math.min(size, remaining)];
+        int index = 0;
         int offset = 0;
         for (byte[] chunk : chunks) {
             int read = 0;
@@ -29,12 +40,11 @@ final class ChunkSplitter {
                 offset += count;
                 remaining -= count;
                 if (offset == frame.length) {
-                    result.add(frame);
-                    if (remaining > 0) frame = new byte[Math.min(size, remaining)];
+                    encode.accept(index++, frame);
+                    if (remaining > 0 && remaining < size) frame = new byte[remaining];
                     offset = 0;
                 }
             }
         }
-        return result;
     }
 }

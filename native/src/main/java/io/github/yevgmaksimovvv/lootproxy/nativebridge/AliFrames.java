@@ -34,17 +34,13 @@ final class AliFrames {
         }
 
         // Keep the tested 24 KiB data budget per frame. Paper 272 allows 1 MiB outbound.
-        var chunks = ChunkSplitter.split(input, CHUNK_SIZE, MAX_BYTES);
-        var frames = new ArrayList<Frame>(chunks.size() + 2);
-        frames.add(new Frame(START, encode(StartMessage.CODEC, new StartMessage(chunks.size()), registry)));
-        int total = 0;
-        for (int i = 0; i < chunks.size(); i++) {
-            byte[] data = chunks.get(i);
-            total += data.length;
-            frames.add(new Frame(CHUNK, encode(LootDataChunkMessage.CODEC, new LootDataChunkMessage(i, data), registry)));
-        }
+        var chunks = new ChunkSplitter(input, CHUNK_SIZE, MAX_BYTES);
+        var frames = new ArrayList<Frame>(chunks.count() + 2);
+        frames.add(new Frame(START, encode(StartMessage.CODEC, new StartMessage(chunks.count()), registry)));
+        chunks.forEach((index, data) -> frames.add(new Frame(CHUNK,
+                encode(LootDataChunkMessage.CODEC, new LootDataChunkMessage(index, data), registry))));
         frames.add(new Frame(DONE, encode(DoneMessage.CODEC, new DoneMessage(), registry)));
-        return new Snapshot(List.copyOf(frames), total);
+        return new Snapshot(List.copyOf(frames), chunks.totalBytes());
     }
 
     private static <T> byte[] encode(StreamCodec<RegistryFriendlyByteBuf, T> codec, T value, RegistryAccess registry) {

@@ -55,18 +55,20 @@ class TransferCapacityTest {
         for (int i = 0; i < source.length; i++) {
             source[i] = (byte) (i ^ (i >>> 8) ^ (i >>> 16));
         }
-        var chunks = ChunkSplitter.split(List.of(source), 24 * 1024, limit);
-        assertEquals(683, chunks.size());
-        int offset = 0;
-        for (byte[] chunk : chunks) {
+        var chunks = new ChunkSplitter(List.of(source), 24 * 1024, limit);
+        assertEquals(683, chunks.count());
+        assertEquals(limit, chunks.totalBytes());
+        int[] offset = {0};
+        chunks.forEach((index, chunk) -> {
+            assertEquals(offset[0], index * 24 * 1024);
             assertTrue(chunk.length <= 24 * 1024);
-            assertEquals(-1, Arrays.mismatch(source, offset, offset + chunk.length,
+            assertEquals(-1, Arrays.mismatch(source, offset[0], offset[0] + chunk.length,
                     chunk, 0, chunk.length));
-            offset += chunk.length;
-        }
-        assertEquals(limit, offset);
+            offset[0] += chunk.length;
+        });
+        assertEquals(limit, offset[0]);
         assertThrows(IllegalArgumentException.class,
-                () -> ChunkSplitter.split(List.of(source, new byte[1]), 24 * 1024, limit));
+                () -> new ChunkSplitter(List.of(source, new byte[1]), 24 * 1024, limit));
     }
 
     @Test

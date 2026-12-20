@@ -56,8 +56,15 @@ class PublicationTests(unittest.TestCase):
         self.tag = self.release = None
         self.api = self.enterContext(patch("release_candidate.api", side_effect=self.github))
         self.run = self.enterContext(patch("release_candidate.subprocess.run", side_effect=self.create))
-        self.verify = self.enterContext(patch("performance_certification.verify_certificate"))
+        self.verify = self.enterContext(patch("release_candidate.verify_authorization"))
+        self.verify.return_value = self.receipt()
         self.record = self.enterContext(patch("release_candidate.record"))
+
+    def receipt(self):
+        ticks = {f"pair-{i}-{mode}": start + i for i in range(1, 4)
+                 for mode, start in (("baseline", 510), ("enabled", 1200))}
+        return {"build_manifest_sha256": self.manifest_digest,
+                "evaluation": {"reload_check": {"target_ms": 1000, "worst_ticks_ms": ticks}}}
 
     def prepare(self, version):
         self.version = version
@@ -69,7 +76,8 @@ class PublicationTests(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(path)
         self.make_metadata()
-        create_manifest(self.root, self.candidate, PINNED_UPSTREAM_REVISION)
+        manifest = create_manifest(self.root, self.candidate, PINNED_UPSTREAM_REVISION)
+        self.manifest_digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
 
     def make_metadata(self):
         def digest(path):
@@ -122,25 +130,46 @@ class PublicationTests(unittest.TestCase):
         self.tag = self.candidate
         self.release = {"assets": self.assets, "draft": False, "tag_name": "v" + self.version, "prerelease": "--prerelease" in command}
 
-    def invoke(self, mode="prerelease", publish=True, certificate=True):
+    def invoke(self, mode="prerelease", publish=True, evidence=True):
         args = ["release_candidate.py", "--version", self.version, "--candidate", self.candidate,
-                "--repo", "owner/repo", "--mode", mode, "--run-id", "123", "--approved-runner", "runner"]
+                "--repo", "owner/repo", "--mode", mode]
         if publish:
             args += ["--publish"]
-        if certificate:
-            args += ["--certificate-dir", "certificate"]
+        if evidence:
+            args += ["--evidence-dir", "evidence", "--public-run", "123", "--private-run", "456",
+                     "--controller-sha", "b"*40, "--budget-sha256", "d"*64]
         with patch("sys.argv", args):
             main()
 
-    def test_default_preflight_never_uploads_or_needs_certificate(self):
-        self.invoke(publish=False, certificate=False)
+    def test_default_preflight_never_uploads_or_needs_evidence(self):
+        self.invoke(publish=False, evidence=False)
         self.verify.assert_not_called()
         self.run.assert_not_called()
         self.assertIn("available", self.record.call_args.args[0])
 
-    def test_new_release_without_certificate_fails_before_publication(self):
-        with self.assertRaisesRegex(RuntimeError, "requires exact controlled performance certification"):
-            self.invoke(certificate=False)
+    def test_new_release_without_evidence_fails_before_publication(self):
+        with self.assertRaisesRegex(RuntimeError, "requires both runs"):
+            self.invoke(evidence=False)
+        self.run.assert_not_called()
+
+    def test_two_run_validation_is_read_only_without_publish(self):
+        self.invoke(publish=False)
+        self.verify.assert_called_once()
+        self.run.assert_not_called()
+        self.assertIn("verified", self.record.call_args.args[0])
+
+    def test_changed_manifest_after_replay_cannot_publish(self):
+        self.verify.return_value = {"build_manifest_sha256": "e"*64}
+        with self.assertRaisesRegex(RuntimeError, "manifest changed"):
+            self.invoke()
+        self.run.assert_not_called()
+
+    def test_partial_inputs_are_not_read_only_success(self):
+        with patch("sys.argv", ["release_candidate.py", "--version", self.version, "--candidate",
+                                self.candidate, "--repo", "owner/repo", "--public-run", "123"]):
+            with self.assertRaisesRegex(RuntimeError, "requires both runs"):
+                main()
+        self.verify.assert_not_called()
         self.run.assert_not_called()
 
     def existing(self):
@@ -233,18 +262,18 @@ class PublicationTests(unittest.TestCase):
     def test_moved_main_or_new_tag_during_verification(self):
         for attr in ("head", "tag"):
             self.head, self.tag = self.candidate, None
-            self.verify.side_effect = lambda *args: setattr(self, attr, "b" * 40)
+            self.verify.side_effect = lambda *args: setattr(self, attr, "b" * 40) or self.receipt()
             with self.subTest(attr=attr), self.assertRaises(RuntimeError):
                 self.invoke()
             self.run.assert_not_called()
 
-    def test_api_error_bad_certificate_or_extra_asset(self):
+    def test_api_error_bad_evidence_or_extra_asset(self):
         self.api.side_effect = RuntimeError("GitHub API failed")
         with self.assertRaisesRegex(RuntimeError, "GitHub API failed"):
             self.invoke()
         self.api.side_effect = self.github
-        self.verify.side_effect = RuntimeError("invalid certificate")
-        with self.assertRaisesRegex(RuntimeError, "invalid certificate"):
+        self.verify.side_effect = RuntimeError("invalid evidence")
+        with self.assertRaisesRegex(RuntimeError, "invalid evidence"):
             self.invoke()
         self.verify.side_effect = None
         Path("dist/extra").touch()
@@ -298,17 +327,16 @@ class PublicationTests(unittest.TestCase):
         self.assertIn("failed", self.record.call_args.args[0])
         self.assertEqual(self.run.call_count, 2)
 
-    def test_fresh_rc_notes_and_certificate(self):
+    def test_fresh_rc_notes_and_evidence(self):
         self.invoke()
-        self.verify.assert_called_once_with(self.root, Path("certificate"),
-                                            Path("docs/performance-certification-budget.json"),
-                                            self.candidate, "123", "runner")
+        self.verify.assert_called_once_with(self.root, self.root / "evidence", self.candidate,
+                                            "owner/repo", "123", "456", "b"*40, "d"*64)
         self.assertEqual(self.run.call_count, 2)
         command = self.run.call_args.args[0]
         self.assertIn("--prerelease", command)
         self.assertIn("--latest=false", command)
         notes = command[command.index("--notes") + 1]
-        for fragment in ("Server", "Client", "Rollback", "SHA256SUMS", "Current change",
+        for fragment in ("actions/runs/123", "511, 512, 513", "1201, 1202, 1203", self.candidate, "Server", "Client", "Rollback", "SHA256SUMS", "Current change",
                          "release-manifest.json", "Architectury-MIT.txt", "docs/distribution.md",
                          f"owner/repo/blob/v{self.version}/README.md#installation",
                          f"LootProxyNative-{self.version}.jar", "AdvancedCoreInfo", "Fabric API"):
@@ -322,6 +350,7 @@ class PublicationTests(unittest.TestCase):
         for asset in Path("dist").iterdir():
             asset.unlink()
         self.prepare("1.2.3")
+        self.verify.return_value = self.receipt()
         with self.assertRaisesRegex(RuntimeError, "mode"):
             self.invoke()
         self.run.assert_not_called()

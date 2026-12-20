@@ -8,6 +8,8 @@ import re
 import subprocess
 import time
 
+from release_authorization import verify_authorization
+
 
 def api(repo, endpoint):
     proc = subprocess.run(["gh", "api", f"repos/{repo}/{endpoint}"], text=True, capture_output=True)
@@ -164,7 +166,7 @@ then restore the previous server configuration and matching client profile.
 
 
 def release(args):
-    from ci_artifact import verify_manifest
+    from ci_artifact import sha256, verify_manifest
     from release_version import release_version
     if (not re.fullmatch(r"[0-9a-f]{40}", args.candidate)
             or args.version != release_version(Path.cwd())):
@@ -178,20 +180,36 @@ def release(args):
         record(f"Already published {tag} at {args.candidate}. No changes made.")
         return
     entry = changes(args.version)
-    if not args.publish:
+    inputs = (args.evidence_dir, args.public_run, args.private_run, args.controller_sha, args.budget_sha256)
+    if not args.publish and all(value is None for value in inputs):
         record(f"Version {tag} available for {args.mode} publication. Read-only preflight.")
         return
-    if args.certificate_dir is None:
-        raise RuntimeError("New release requires exact controlled performance certification")
-    from performance_certification import verify_certificate
-    verify_certificate(Path.cwd(), args.certificate_dir,
-                       Path("docs/performance-certification-budget.json"),
-                       args.candidate, args.run_id, args.approved_runner)
+    if not all(inputs):
+        raise RuntimeError("New release requires both runs, reviewed controller and budget, and private evidence")
+    receipt = verify_authorization(Path.cwd(), args.evidence_dir.absolute(), args.candidate, args.repo,
+                                   args.public_run, args.private_run, args.controller_sha, args.budget_sha256)
     manifest = verify_manifest(Path.cwd(), args.candidate)
+    if sha256(Path("ci-artifact/manifest.json")) != receipt["build_manifest_sha256"]:
+        raise RuntimeError("Build manifest changed after performance replay")
     assets = sorted(name for name in manifest["artifacts"] if name.startswith("dist/"))
     if set(assets) != {str(path) for path in Path("dist").iterdir()}:
         raise RuntimeError("Distribution contains unverified or missing release assets")
     body = notes(args.repo, tag, entry, manifest["artifacts"])
+    reloads = receipt["evaluation"]["reload_check"]
+
+    def ticks(mode):
+        samples = reloads["worst_ticks_ms"]
+        return ", ".join(f"{samples[f'pair-{i}-{mode}']:.0f}" for i in range(1, 4))
+
+    body += (f"\n### Verification\n\nCommit `{args.candidate}` · "
+             f"[Build and integration](https://github.com/{args.repo}/actions/runs/{args.public_run}/attempts/1)\n\n"
+             "A separate controlled run passed all seven calibrated checks on this build. "
+             f"The diagnostic reload target is {reloads['target_ms']} ms. "
+             f"Worst reload ticks in three paired trials (ms) were {ticks('baseline')} without the bridge "
+             f"and {ticks('enabled')} with it. These measurements do not bound production pauses.\n")
+    if not args.publish:
+        record(f"Both runs and the exact {tag} distribution verified. No changes made.")
+        return
     mode = ["--prerelease", "--latest=false"] if prerelease else ["--latest"]
     if check_remote(*identity):
         record(f"Already published {tag} at {args.candidate}. No changes made.")
@@ -215,9 +233,11 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--repo", required=True)
-    parser.add_argument("--certificate-dir", type=Path)
-    parser.add_argument("--approved-runner", default=os.environ.get("LOOTPROXY_CERTIFICATION_RUNNER", ""))
-    parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
+    parser.add_argument("--evidence-dir", type=Path, help="Private evidence directory for local replay")
+    parser.add_argument("--public-run", help="Successful public build and handoff run ID")
+    parser.add_argument("--private-run", help="Successful private measurement run ID")
+    parser.add_argument("--controller-sha", help="Independently reviewed controller commit")
+    parser.add_argument("--budget-sha256", help="Independently reviewed calibration budget digest")
     parser.add_argument("--mode", choices=("prerelease", "stable"), default="prerelease")
     parser.add_argument("--publish", action="store_true")
     args = parser.parse_args()

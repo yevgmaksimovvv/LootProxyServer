@@ -76,9 +76,13 @@ class PublicationTests(unittest.TestCase):
             return hashlib.sha256(path.read_bytes()).hexdigest()
 
         dist = Path("dist")
+        roles = {f"LootProxyNative-{self.version}.jar": "server-plugin",
+                 f"LootProxyAccess-{self.version}.jar": "server-agent",
+                 "AdvancedCoreInfo-fabric-26.3-1.7.0.jar": "client-aci",
+                 "AdvancedLootInfo-fabric-26.3-2.7.0.jar": "client-ali"}
         manifest = {"schema": 1, "candidate_sha": self.candidate, "version": self.version,
                     "repository": "owner/repo", "upstream_revision": PINNED_UPSTREAM_REVISION,
-                    "jars": [{"name": p.name, "sha256": digest(p)} for p in dist.glob("*.jar")]}
+                    "jars": [{"name": p.name, "role": roles[p.name], "sha256": digest(p)} for p in dist.glob("*.jar")]}
         (dist / "release-manifest.json").write_text(json.dumps(manifest))
         self.update_checksums()
 
@@ -164,11 +168,21 @@ class PublicationTests(unittest.TestCase):
             self.run.assert_not_called()
 
     def test_existing_metadata_must_match_remote_files_and_candidate(self):
-        for fault in ("jar", "manifest", "checksum", "download"):
+        for fault in ("jar", "manifest", "checksum", "download", "missing-role", "wrong-role"):
             self.prepare(self.version)
             if fault == "manifest":
                 p = Path("dist/release-manifest.json")
                 p.write_text(p.read_text().replace(self.candidate, "b" * 40))
+                self.update_checksums()
+            elif fault in ("missing-role", "wrong-role"):
+                p = Path("dist/release-manifest.json")
+                manifest = json.loads(p.read_bytes())
+                aci = next(j for j in manifest["jars"] if j["role"] == "client-aci")
+                if fault == "missing-role":
+                    del aci["role"]
+                else:
+                    aci["role"] = "client-ali"
+                p.write_text(json.dumps(manifest))
                 self.update_checksums()
             elif fault == "jar":
                 next(Path("dist").glob("*.jar")).write_bytes(b"changed")

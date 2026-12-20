@@ -135,6 +135,11 @@ def inventory(root, libraries):
     verify_supplements(plugin, dist / ALI, generated)
 
 
+def jar_roles(version):
+    return {f"LootProxyNative-{version}.jar": "server-plugin", f"LootProxyAccess-{version}.jar": "server-agent",
+            ACI: "client-aci", ALI: "client-ali"}
+
+
 def release_record(root, candidate, inputs, libraries):
     validate_commit_sha(candidate, "candidate_sha")
     if subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip() != candidate:
@@ -152,8 +157,7 @@ def release_record(root, candidate, inputs, libraries):
         if upstream_versions[mod] != pins["build"][mod]:
             raise RuntimeError(f"Unexpected upstream {mod} version")
     version = release_version(root)
-    roles = {f"LootProxyNative-{version}.jar": "server-plugin", f"LootProxyAccess-{version}.jar": "server-agent",
-             ACI: "client-aci", ALI: "client-ali"}
+    roles = jar_roles(version)
     jars = []
     for path in expected_artifacts(root):
         name = Path(path).name

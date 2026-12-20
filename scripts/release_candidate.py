@@ -60,6 +60,7 @@ def download_asset(repo, asset_id):
 
 
 def verify_existing(repo, tag, candidate, assets, digests):
+    from check_dist import jar_roles
     from ci_artifact import PINNED_UPSTREAM_REVISION
 
     def metadata(name):
@@ -72,12 +73,13 @@ def verify_existing(repo, tag, candidate, assets, digests):
     if metadata("SHA256SUMS") != sums.encode():
         raise RuntimeError("Remote SHA256SUMS does not match release assets")
     manifest = json.loads(metadata("release-manifest.json"))
-    jars = {name: digest for name, digest in digests.items() if name.endswith(".jar")}
+    roles = jar_roles(tag[1:])
+    jars = {name: (role, digests[name]) for name, role in roles.items()}
     if (not isinstance(manifest, dict) or manifest.get("schema") != 1
             or manifest.get("version") != tag[1:] or manifest.get("candidate_sha") != candidate
             or manifest.get("repository") != repo or manifest.get("upstream_revision") != PINNED_UPSTREAM_REVISION
             or not isinstance(manifest.get("jars"), list) or len(manifest["jars"]) != len(jars)
-            or {jar["name"]: jar["sha256"] for jar in manifest["jars"]} != jars):
+            or {jar["name"]: (jar.get("role"), jar["sha256"]) for jar in manifest["jars"]} != jars):
         raise RuntimeError("Remote manifest does not match the candidate and release assets")
 
 

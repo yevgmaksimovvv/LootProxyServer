@@ -1,8 +1,50 @@
-# Install v0.2.0-rc.2
+# Installation
+
+Use the [rc.2 download and instructions](#install-v020-rc2) or follow the [rc.3 instructions](#install-v020-rc3) if you have the matching kit.
+
+## Install v0.2.0-rc.3
+
+Use a complete rc.3 kit from one build. The [rc.2 prerelease](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.2.0-rc.2) remains available with its [own instructions](#install-v020-rc2). The rc.3 target is Paper 26.3 build 272 on Java 25 with the Fabric dependencies below.
+
+1. In an empty directory, collect `LootProxyNative-0.2.0-rc.3.jar`, `LootProxyAccess-0.2.0-rc.3.jar`, `AdvancedLootInfo-fabric-26.3-2.7.0.jar`, `AdvancedCoreInfo-fabric-26.3-1.7.0.jar`, `release-manifest.json`, `Architectury-MIT.txt` and `SHA256SUMS`. Verify every listed checksum before copying files. [Distribution verification](distribution.md)
+
+   ```sh
+   # Linux
+   sha256sum -c SHA256SUMS
+
+   # macOS
+   shasum -a 256 -c SHA256SUMS
+   ```
+
+2. Stop Paper. Back up the startup command, plugins, configs, worlds and client profile. Remove the old LootProxy plugin, agent and agent argument. Put rc.3 Native in `plugins/` and rc.3 Access in `lib/`. Use Java 25 and start from the server directory with the matching agent before `-jar`. Keep your JVM memory flags and substitute the actual Paper filename.
+
+   ```sh
+   java -javaagent:lib/LootProxyAccess-0.2.0-rc.3.jar -jar paper.jar nogui
+   ```
+
+3. Use a clean Minecraft 26.3 profile with Java 25 and Fabric Loader 0.19.5. With the game closed, install the two Fabric JARs from the verified kit and the same [Fabric API, JEI and MezzConfig versions](#install-on-paper-and-fabric) listed below. Run the [offline client checker](distribution.md) before launch.
+4. Confirm `Native ALI snapshot ready` in the Paper log and inspect `/lootproxy status`. Join the server, wait for ALI to finish receiving data, and check JEI against a known server datapack override. [Status and recovery](operators.md)
+
+### Datapack maintenance
+
+`/minecraft:reload` can stall gameplay while Paper reloads datapacks and LootProxyServer rebuilds its snapshot on the server thread. Test the datapacks on a staging copy first. Schedule the change during maintenance, disconnect players and back up the datapacks before reloading. Wait for a new ready snapshot and check its generation and state with `/lootproxy status`. Reconnect a Fabric client and verify the changed JEI entries before reopening. If the rebuild fails, inspect the server log and restore or correct the datapack before reopening. [Reload measurements](reload-profile.md)
+
+### Roll back rc.3
+
+1. Stop Paper. Remove the rc.3 agent argument and both rc.3 server JARs. Restore the saved startup command, server plugins and configs, plus the saved world if reverting world or datapack changes.
+2. To restore rc.2, use the verified rc.2 kit, including its matching Native and Access JARs, and restore the rc.2 agent argument shown below. Close Minecraft and restore the client profile with that kit's ALI and ACI JARs.
+
+   ```sh
+   java -javaagent:lib/LootProxyAccess-0.2.0-rc.2.jar -jar paper.jar nogui
+   ```
+
+3. Restart Paper and verify startup, the restored snapshot and the expected JEI entries from the restored Fabric profile. To remove the bridge entirely, leave its server JARs and agent argument out and remove the kit's ALI and ACI JARs from the client profile.
+
+## Install v0.2.0-rc.2
 
 Use the [rc.2 prerelease](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.2.0-rc.2) for the ALI bridge. As of 2026-12-19, GitHub Latest points to the incompatible [v0.1.0 release](https://github.com/yevgmaksimovvv/LootProxyServer/releases/tag/v0.1.0). Paper 26.3 is the supported target. The published rc.2 kit was smoke-tested on Paper 26.3 build 272 with Java 25. See the [build for the release tag](https://github.com/yevgmaksimovvv/LootProxyServer/actions/runs/47719666424) and the [pinned runtime inputs](../scripts/runtime-dependencies.json).
 
-## Verify the download
+### Verify the download
 
 Download these four JARs and [SHA256SUMS](https://github.com/yevgmaksimovvv/LootProxyServer/releases/download/v0.2.0-rc.2/SHA256SUMS) from the same tag into an empty directory.
 
@@ -25,7 +67,7 @@ shasum -a 256 -c SHA256SUMS
 
 All four files must report `OK`. Keep the bundled ALI and ACI pair. The [same-name ACI 1.7.0 on Modrinth](https://api.modrinth.com/v2/version/2AGEDxxX) uses a different tooltip format.
 
-## Install on Paper and Fabric
+### Install on Paper and Fabric
 
 1. Confirm that your host lets you change JVM startup arguments and use `-javaagent`. Stop Paper. Back up the startup command, plugins, configs and worlds. Keep a copy of the previous client profile if upgrading.
 2. Remove `LootProxyServer-0.1.0.jar` from the active server plugins if present. Copy Native to `plugins/` and Access to `lib/`. Use the matching server JARs from the verified kit.
@@ -37,9 +79,9 @@ java -javaagent:lib/LootProxyAccess-0.2.0-rc.2.jar -jar paper.jar nogui
 
 4. Create a clean Minecraft 26.3 client profile with Java 25 and Fabric Loader 0.19.5. Close the game while changing mods. Put the verified ALI 2.7.0 and ACI 1.7.0 JARs in its `mods/`, along with [Fabric API 0.168.0+26.3](https://modrinth.com/mod/fabric-api/version/MkVuWdxf), [JEI 31.24.0.132](https://modrinth.com/mod/jei/version/s5IfQyC6) and [MezzConfig 0.7.1](https://modrinth.com/mod/mezzconfig/version/26GXFp06). Remove any old `LootProxyClient-0.1.0.jar` and duplicate ALI/ACI JARs from the active profile. JReiProxyServer is an optional server recipe proxy.
 
-## Verify the result
+### Verify the result
 
-Wait for the server to publish the snapshot. Join with the Fabric profile and check the client log. The rc.2 smoke test logged this sequence. Counts and timings depend on your datapacks and server.
+Wait for the server to publish the snapshot. Join with the Fabric profile and check the client log. This historical example comes from the rc.2 smoke test. Counts and timings depend on your datapacks and server.
 
 ```text
 Paper   [ali] Processing 692 loot tables, 0 fake loot tables and 14 trades took 510ms
@@ -52,7 +94,7 @@ Check JEI against a known server datapack override. To reproduce the [tagged smo
 
 After changing a datapack, disconnect the client, reload the datapacks and wait for a new `Native ALI snapshot ready` line. Reconnect and verify the updated entry. No commands or operator privileges are required for players.
 
-## Troubleshoot
+### Troubleshoot
 
 | Symptom | Check |
 | --- | --- |
@@ -64,13 +106,13 @@ After changing a datapack, disconnect the client, reload the datapacks and wait 
 
 The server's ALI config is `plugins/LootProxyNative/ali/ali_common.json`. [`hideDefaultBlockLoot`](https://github.com/yanny7/AdvancedLootInfo/blob/c8818b43eb006f68c342e40096ff1efa3e120fd9/ali/common/src/main/java/com/yanny/ali/configuration/AliConfig.java#L39-L47) defaults to `true` and hides simple self-dropping blocks. Set it to `false` to show these entries, then fully restart Paper and reconnect.
 
-## RC.2 limitations
+### RC.2 limitations
 
 - Some special mob drops depend on ALI's supplemental loot resources, which the rc.2 server kit does not bundle. Enchantment tooltips can be missing on Paper 26.3 build 272. See [supplemental loot](https://github.com/yevgmaksimovvv/LootProxyServer/issues/35) and [enchantment tooltips](https://github.com/yevgmaksimovvv/LootProxyServer/issues/34).
 - Changes made by arbitrary plugin events, command rewards and loader-specific integrations are outside the bridge's scope.
 - Compatible connected players receive the loot data. Deploy only where those rules can be shared with players.
 
-## Roll back
+### Roll back
 
 1. Stop Paper. Remove the rc.2 `-javaagent:lib/LootProxyAccess-0.2.0-rc.2.jar` argument, then remove the matching Access and Native JARs from `lib/` and `plugins/`. A missing Access JAR with the argument still present can stop the JVM before Paper starts.
 2. Restore the saved startup command, server plugin set and configuration for the previous release. Restore its saved world if the rollback also reverts world or datapack changes. To remove the bridge entirely, leave both rc.2 JARs and the agent argument out.

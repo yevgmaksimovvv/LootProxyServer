@@ -34,11 +34,13 @@ The rc.2 smoke test also used [JReiProxyServer 26.3.1](https://github.com/Vanill
 
 ## Installation
 
-Follow the [rc.2 installation, verification and rollback guide](docs/install.md). On Paper, install Native in `plugins/` and Access in `lib/`. Add Access as a Java agent before `-jar` and fully restart the server.
+Follow the [rc.2 installation, verification and rollback guide](docs/install.md#install-v020-rc2). If you have an rc.3 kit, use the [rc.3 instructions](docs/install.md#install-v020-rc3). On Paper, install Native in `plugins/` and Access in `lib/`. Add Access as a Java agent before `-jar` and fully restart the server.
 
 On Fabric, use the bundled `AdvancedLootInfo-fabric-26.3-2.7.0.jar` and `AdvancedCoreInfo-fabric-26.3-1.7.0.jar` together with the dependencies in the compatibility table. The same-name ACI 1.7.0 from Modrinth uses a different tooltip format.
 
 For builds from current source, [verify the exact client pair and distribution](docs/distribution.md) before launch. See [server startup and snapshot status](docs/operators.md) for plugin and agent checks, partial data and recovery. The historical rc.2 files predate those checks.
+
+**Datapack reloads can pause the entire server.** During `/minecraft:reload`, LootProxyServer rebuilds its loot snapshot on the server thread. Two of three rc.3 trials with the bridge enabled exceeded the one-second diagnostic target. A shared-host test with ten clients recorded a 40.9-second tick and a 21.6-second rebuild. The cause of the full tick was not isolated. Test your datapacks on staging, schedule reloads in a maintenance window with players disconnected, and verify the new snapshot and affected JEI entries before reopening. [Measurement record](https://github.com/yevgmaksimovvv/LootProxyServer/issues/56#issuecomment-7878921003)
 
 ## Scope
 

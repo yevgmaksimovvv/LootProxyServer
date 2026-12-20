@@ -1,11 +1,9 @@
 """Isolated paired Paper benchmark. Run after the ordinary smoke test on Linux CI."""
 import argparse
 from contextlib import contextmanager
-import hashlib
 import json
 import os
 import pathlib
-import random
 import re
 import shutil
 import statistics
@@ -14,16 +12,13 @@ import sys
 import threading
 import time
 import traceback
-from paper_runtime import acquire_paper, load_pin, server_command
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-OUT = ROOT / "performance-results"
-WORK = ROOT / "performance-work"
+from paper_runtime import acquire_paper, load_pin, server_command
 from integration_fixture import prepare_fixture, reset_owned_directory, signal_file
 from client_runtime import BENCHMARK_USERNAME, benchmark_command, load_benchmark_runtime
 from ci_artifact import sha256
+from benchmark_fixture import EXTRA_TABLES, SEED, expand_fixture, fixture_digest
 from benchmark_wave import WaveFailure, wait_wave, stop_groups
-from concurrency_evaluator import evaluate_concurrency
 from performance_evidence import PhaseEvidence, directory_bytes
 from performance_measurements import (MEASUREMENT_SCHEMA, NS_PER_SECOND, POST_GC_SECONDS,
                                       RELOAD_SETTLE_SECONDS, RSS_PADDING_MS, STEADY_WARMUP_SECONDS,
@@ -35,11 +30,12 @@ from performance_measurements import (MEASUREMENT_SCHEMA, NS_PER_SECOND, POST_GC
 from performance_diagnostics import DeadlineExceeded, Diagnostics, WorkDeadline, write_json
 from performance_replay import EVIDENCE_SCHEMA
 
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+OUT = ROOT / "performance-results"
+WORK = ROOT / "performance-work"
 JAVA_FLAGS = ["-Xms1g", "-Xmx3g", "-Dlootproxy.benchmark=true", "-Ddisable.watchdog=true"]
 TRIALS = 3
 STEADY_SECONDS = 15
-EXTRA_TABLES = 1536
-SEED = 10
 SNAPSHOT = r"Native ALI snapshot ready: (\d+) compressed bytes, (\d+) chunks, (\d+) ms"
 COMPLETE = r"PERF COMPLETE (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) (\d+) observed_ms=(\d+)"
 children = {}
@@ -81,33 +77,6 @@ def tool_versions():
     if java is None or gradle is None:
         raise RuntimeError("Could not identify Temurin and Gradle versions")
     return {"java": java[1], "gradle": gradle[0]}
-
-
-def extra_fixture():
-    rng = random.Random(SEED)
-    directory = fixture.pack / "data/lootproxy_perf/loot_table/chests"
-    directory.mkdir(parents=True)
-    items = ["diamond", "emerald", "iron_ingot", "gold_ingot", "amethyst_shard",
-             "echo_shard", "nether_star", "prismarine_shard", "bone", "bread",
-             "coal", "lapis_lazuli", "quartz", "copper_ingot", "redstone", "apple"]
-    for i in range(EXTRA_TABLES):
-        suffix = "".join(chr(97 + (i // 26**power) % 26) for power in (3, 2, 1, 0))
-        entries = [{"type": "minecraft:item", "name": "minecraft:" + item,
-                    "weight": rng.randrange(1, 1000),
-                    "modifier": {"type": "minecraft:set_count", "count": rng.randrange(1, 65)}}
-                   for item in rng.sample(items, len(items))]
-        table = {"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": entries}]}
-        (directory / ("perf_" + suffix + ".json")).write_text(json.dumps(table))
-    return fixture_digest(fixture.pack)
-
-
-def fixture_digest(pack):
-    digest = hashlib.sha256()
-    for path in sorted(pack.rglob("*")):
-        if path.is_file():
-            digest.update(str(path.relative_to(pack)).encode())
-            digest.update(path.read_bytes())
-    return digest.hexdigest()
 
 
 def launch(cmd, cwd, log, env=None, *, actor, kind, ticks=None):
@@ -696,7 +665,7 @@ def run_concurrency(count, candidate):
         for mode in ("ordinary", "expanded"):
             if mode == "expanded":
                 with journal.phase("expanded-fixture", extra_tables=EXTRA_TABLES):
-                    extra_fixture()
+                    expand_fixture(fixture.pack)
                 reload_record = reload_server(proc, log, fixture.server, "concurrency", True)
                 snapshot = reload_record["snapshot_bytes_chunks_ms"]
             phase = f"perf-{mode}-{count}"
@@ -748,7 +717,7 @@ def run_benchmark(args):
                                                                "checksums": {"sha256": pin["sha256"]}}}})
     if args.concurrency is None:
         with journal.phase("expanded-fixture", extra_tables=EXTRA_TABLES) as record:
-            digest = extra_fixture()
+            digest = expand_fixture(fixture.pack)
             record["fixture_sha256"] = digest
     else:
         digest = fixture_digest(fixture.pack)

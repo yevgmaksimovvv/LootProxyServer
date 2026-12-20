@@ -1,7 +1,39 @@
 """Run with python3 -m unittest discover -s scripts -p test_transport.py."""
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
+import transport
 from transport import evaluate
+
+
+class TransportFixtureTests(unittest.TestCase):
+    def test_transport_starts_without_the_performance_driver(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.dict(sys.modules, {"performance": None}), \
+             patch.object(transport, "OUT", Path(directory)), \
+             patch.object(transport, "prepare_fixture", side_effect=RuntimeError("test fixture boundary")):
+            with self.assertRaisesRegex(RuntimeError, "test fixture boundary"):
+                transport.main()
+
+    def test_expanded_datapacks_are_independent_and_match_the_reference(self):
+        from benchmark_fixture import expand_fixture, fixture_digest
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            alpha, beta = root / "alpha", root / "beta"
+            for pack in (alpha, beta):
+                pack.mkdir()
+                (pack / "pack.mcmeta").write_text(pack.name)
+            beta_before = fixture_digest(beta)
+            self.assertEqual(expand_fixture(alpha), "24b5bf099f810b09c602ab09bff510f570f429680d153683af73251ec19619f9")
+            self.assertEqual(fixture_digest(beta), beta_before)
+            self.assertEqual(expand_fixture(beta), "6631e69bcfb74bf41d886764d066bd685e8fb8b7f803834d6593a5d2b7fde53e")
+            for pack in (alpha, beta):
+                self.assertEqual(len(list(pack.rglob("*.json"))), 1536)
+            self.assertEqual(fixture_digest(alpha), "24b5bf099f810b09c602ab09bff510f570f429680d153683af73251ec19619f9")
 
 
 def chunks(phase, count, digest):

@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-import performance
+from concurrency_evaluator import evaluate_concurrency
 
 
 def set_bounds(row):
@@ -60,8 +60,7 @@ class ConcurrencyEvidenceTests(unittest.TestCase):
         return report, environment, {"build": 272}, candidate, 2
 
     def evaluate(self, args):
-        self.assertTrue(hasattr(performance, "evaluate_concurrency"))
-        return performance.evaluate_concurrency(*args)
+        return evaluate_concurrency(*args)
 
     def test_complete_real_client_evidence(self):
         result = self.evaluate(self.evidence())

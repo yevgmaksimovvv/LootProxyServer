@@ -313,6 +313,9 @@ def main():
             server_command("recover", [ready_snapshot(failed_generation + 1)])
             client_phase("recovery")
             disconnect("recovery")
+            server_command("fail-ready-log", [
+                r"SMOKE FIXTURE: ready log failure preserved snapshot, generation and transfer"
+            ])
 
         for log in (sl, cl):
             if re.search(LINKAGE_ERROR, log.read_text(errors="replace")):
